@@ -120,3 +120,53 @@ def test_vocab_prompt_and_chat_tokens():
     assert T.chat_tokens(chat) == ["KEKW"]
     p = T.vocab_prompt("Elden Ring boss run", "xQc", ["KEKW"])
     assert "xQc" in p and "Elden" in p and "KEKW" in p and len(p) <= 220
+
+
+# ------------------------------------------------------------ finder: local evidence, judge edge checks, ranking, event discount
+def test_zscore_local_separates_a_real_spike_from_a_dull_hour():
+    flat = [10.0 + (i % 3) * 0.1 for i in range(1200)]
+    spike = list(flat)
+    spike[600] = 40.0
+    assert max(S.zscore_local(flat)) < 3.0
+    assert S.zscore_local(spike)[600] > 10
+
+
+def test_candidates_report_evidence_and_weak_evidence():
+    ws = words([f"This is plain sentence number {i} about nothing special." for i in range(40)], pause=0.3)
+    d = int(ws[-1]["e"]) + 1
+    audio = [60.0 + (i % 3) * 0.1 for i in range(d + 1)]  # nothing happens
+    cs = score.candidates(ws, d, {"audio": audio, "speech": S.text_series(ws, d)}, "podcast")
+    assert cs and all("evidence" in c and "weak_evidence" in c for c in cs)
+    assert all(c["weak_evidence"] for c in cs), [c["evidence"] for c in cs][:5]
+
+
+def test_judge_end_ok_false_adds_the_finishing_sentence_and_unjudged_events_are_not_discounted():
+    from clipper import judge as JG
+    ws = words(["Setup sentence right here.", "Here is the claim being made.", ("And here is the payoff it needed.", 0.4), "Unrelated closing remark."])
+    a, b = 0, 11  # clip currently ends after the claim
+    cut = B.refine(ws, a, b - 5)
+    c = {**cut, "kind": "speech", "score": 0.5, "peak": 3, "hook": 0.3}
+    ev = {"kind": "event", "core_words": [0, 0], "final_words": [0, 0], "core_start": 50, "core_end": 54, "final_start": 50, "final_end": 62, "text": "", "issues": [], "boundary_quality": 1.0,
+          "score": 0.5, "peak": 52, "hook": 0.5}
+    j = {"hook": 7, "payoff": 7, "emotion": 7, "value": 7, "shareability": 7, "end_ok": False}
+    before = c["final_end"]
+    top, rep = JG.select(ws, [c, ev], 2, {JG.key(c): j})
+    clip = next(x for x in top if x.get("kind") != "event")
+    assert clip["final_end"] > before and clip.get("judge_fixed_edges")
+    assert next(x for x in top if x.get("kind") == "event")["final_score"] == 0.5
+
+
+def test_judge_order_validation_and_blend():
+    from clipper import judge as JG
+    pk = {"candidates": [{"key": "a"}, {"key": "b"}, {"key": "c"}]}
+    assert JG.validate_order({"order": ["b", "a"]}, pk) == (["b", "a"], [])
+    assert JG.validate_order({"order": ["b", "zzz"]}, pk)[1] and JG.validate_order({"order": ["a", "a"]}, pk)[1] and JG.validate_order({"order": ["a"]}, pk)[1]
+    out = JG.apply_order({"a": 0.60, "b": 0.58, "c": 0.9}, ["b", "a"])
+    assert out["b"] > out["a"] and out["c"] == 0.9  # ranking breaks the near-tie; unranked keys are untouched
+
+
+def test_event_window_never_cuts_a_spoken_word_or_sentence():
+    ws = words(["Watch this now.", ("No way he actually did that!", 3.0), "Okay moving on."], t=10.0)
+    s_, e_, issues = B.snap_event(ws, ws[4]["s"] + 0.1, ws[6]["e"] - 0.1, 60.0)  # both cuts land inside spoken words
+    assert s_ <= ws[3]["s"] + 1e-6 and e_ >= ws[8]["e"], (s_, e_)
+    assert "truncates_word" not in issues

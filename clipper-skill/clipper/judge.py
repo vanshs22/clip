@@ -20,7 +20,7 @@ JUDGE_W = 0.65             # share of the final score that comes from the judge 
 HOOK_TYPES = ("question", "bold_claim", "statistic", "story", "contrast", "cliffhanger", "reaction", "action", "none")
 FLAGS = ("profanity", "sensitive", "copyright_music", "needs_context", "misleading_cut", "low_energy", "spoiler")
 PAD_WORDS = 20
-MAX_POOL = 30
+MAX_POOL = 60
 
 RUBRIC = {
     "hook": "0-10. The first 3 seconds: would a stranger stop scrolling? Pattern interrupt, a direct question, a bold or surprising claim, a number, a curiosity gap. A clip that opens on 'so', 'and', 'um' or banter scores low.",
@@ -35,6 +35,8 @@ RUBRIC = {
     "reason": "<=200 chars: why this ranks where it does, citing evidence (words, chat, audio).",
     "flags": "any of: " + ", ".join(FLAGS),
     "start_word / end_word": "optional word indices from THIS candidate's window if the clip should start later/end earlier/later; boundaries are re-snapped to complete sentences.",
+    "start_ok / end_ok": "booleans, mandatory in practice: read the FIRST and LAST sentence of clip_words. start_ok=false if the clip opens mid-thought or on a word that needs the previous sentence; end_ok=false if it stops before the payoff, answer or last beat. A false is acted on: one sentence is added (setup in front / finish at the end) and re-checked.",
+    "evidence": "each candidate carries `evidence` (strongest signal in standard deviations above its OWN local baseline) and `weak_evidence`: true means nothing in it rose clearly above ordinary variation, so a high score needs a reason you can quote from the words, chat or frames.",
     "events": "event candidates (no transcript, kind='event') can only be judged from signals/frames: score conservatively, run `clipper judge JOB --frames` to get a frame strip per candidate.",
 }
 
@@ -67,7 +69,7 @@ def packet(words, cands, n, job=None, chat=None, profile=None):
     out = []
     for c in pool(cands, n):
         item = {"key": key(c), "kind": c.get("kind", "speech"), "start": c["final_start"], "end": c["final_end"], "duration": round(c["final_end"] - c["final_start"], 1),
-                "local_score": c["score"], "local_hook": c.get("hook"), "signals": c.get("signals"), "boundary_issues": c.get("issues", []), "peak_t": c.get("peak")}
+                "local_score": c["score"], "local_hook": c.get("hook"), "signals": c.get("signals"), "evidence": c.get("evidence"), "weak_evidence": c.get("weak_evidence"), "boundary_issues": c.get("issues", []), "peak_t": c.get("peak")}
         if chat:
             item["chat"] = chat_summary(chat, c["final_start"], c["final_end"])
         if c.get("kind") != "event" and words:
@@ -105,7 +107,7 @@ def validate(sub, pk):
         if bad:
             errs.append(f"{tag} ({ck}): {bad} must be numbers 0-10")
             continue
-        it = {"key": ck, **{f: float(r[f]) for f in FIELDS}, "standalone": r["standalone"] if isinstance(r.get("standalone"), bool) else True,
+        it = {"key": ck, **{f: float(r[f]) for f in FIELDS}, **{f: r[f] for f in ("start_ok", "end_ok") if isinstance(r.get(f), bool)}, "standalone": r["standalone"] if isinstance(r.get("standalone"), bool) else True,
               "hook_type": r.get("hook_type") if r.get("hook_type") in HOOK_TYPES else "none"}
         for f, n in (("title", 100), ("hook_text", 60), ("reason", 200)):
             if r.get(f) is not None:
@@ -158,14 +160,47 @@ def select(words, cands, n, judgments, reaction=None):
                 new = B.refine_checked(words, *j["span"], sents, reaction=reaction)
                 if new.get("boundary_quality", 0) >= c.get("boundary_quality", 0):
                     c.update({k: v for k, v in new.items() if k not in ("core_start", "core_end")})
+            if j.get("end_ok") is False or j.get("start_ok") is False:  # the judge READ the edges and they are not complete: fix by one sentence, once, then re-check
+                f = c.get("final_words")
+                if f and c.get("kind") != "event" and not j.get("span"):
+                    sh = B.shift_sentences(words, f, end=1 if j.get("end_ok") is False else 0, start=-1 if j.get("start_ok") is False else 0, sents=sents)
+                    if sh["final_end"] - sh["final_start"] <= B.HARD_MAX_S:
+                        c.update({k: sh[k] for k in ("final_start", "final_end", "final_words", "text")})
+                        c["issues"] = B.validate(words, c, sents=sents)
+                        c["boundary_quality"] = B.quality(c["issues"])
+                        c["judge_fixed_edges"] = True
             c["final_score"] = round((1 - JUDGE_W) * c["score"] + JUDGE_W * total(j), 4)
             if j.get("standalone", True) is False:
                 c["final_score"] *= 0.8
             if "sensitive" in c["flags"] or "misleading_cut" in c["flags"]:
                 c["final_score"] *= 0.85
         else:
-            c["final_score"] = round(c["score"] * (0.85 if any_j else 1.0), 4)
+            c["final_score"] = round(c["score"] * (0.85 if any_j and c.get("kind") != "event" else 1.0), 4)  # an event clip has no transcript to be judged on: no penalty for that
+    order = judgments.get("__order__")
+    if isinstance(order, list) and len(order) >= 2:  # the judge's head-to-head ranking of the finalists breaks ties and score inflation
+        new = apply_order({key(c): c["final_score"] for c in short}, order)
+        for c in short:
+            c["final_score"] = new[key(c)]
     top = dedupe(sorted(short, key=lambda c: -c["final_score"]))[:n]
     rep = {"judged": sum(1 for c in short if ok(judgments.get(key(c)))), "pool": len(short), "judged_in_selection": sum(1 for c in top if "judge" in c),
            "needs_judging": any("judge" not in c for c in top)}
     return top, rep
+
+
+def validate_order(sub, pk):
+    """Pairwise/ranking pass over the finalists: {"order": [key, ...]} best first, every key from the packet, no repeats. -> (keys, errors)."""
+    keys = {c["key"] for c in pk["candidates"]}
+    o = sub.get("order") if isinstance(sub, dict) else None
+    if not isinstance(o, list) or len(o) < 2:
+        return [], ["order must be a list of at least 2 candidate keys, best first"]
+    errs = [f"unknown key {k!r}" for k in o if k not in keys] + ([f"duplicate keys: {sorted({k for k in o if o.count(k) > 1})}"] if len(set(o)) != len(o) else [])
+    return ([] if errs else list(o)), errs
+
+
+ORDER_W = 0.25  # share of the final score taken from the judge's head-to-head ranking (absolute scores inflate; a ranking cannot)
+
+
+def apply_order(top_scores, order):
+    """top_scores: {key: final_score}. Blend each ranked key's score with its rank position so ties and inflated 8s are broken by the ordering."""
+    n = len(order)
+    return {k: round((1 - ORDER_W) * v + ORDER_W * (1 - order.index(k) / max(1, n - 1)), 4) if k in order else v for k, v in top_scores.items()}

@@ -1,7 +1,7 @@
 """Multimodal fusion -> ranked, boundary-refined, de-duplicated candidates."""
 import re
 from . import boundaries as B
-from .signals import box
+from .signals import box, zscore_local
 from .util import percentile_rank
 
 # speech, visual, audio, chat, events (PANNs), ocr; hook is added after boundaries. Renormalised over the signals that exist.
@@ -18,6 +18,7 @@ PROFILES = {  # "heat" = YouTube most-replayed heatmap. Weights are configurable
 # Off by default until it is measured on more human-labelled real video; enable with CLIPPER_DENSE_CORE=1.
 DENSE_CORE = __import__('os').environ.get('CLIPPER_DENSE_CORE', '').lower() in ('1', 'true', 'yes')
 HOOK_W = 0.10
+WEAK_Z = 3.0   # below this the best signal is within ordinary variation of its own baseline: say so to the judge instead of ranking it as a highlight
 # Hook openers / curiosity words in English, Spanish, Portuguese, French, German and Italian (no language detection needed: a lexical match in any of them counts).
 # Language-independent cues (digits, ?, !) are scored separately. Other languages fall back to those cues + the judge's hook score.
 HOOK = re.compile(r"^(\W*[¿¡]?)(why|how|what|who|when|nobody|never|everyone|everybody|stop|don'?t|the (best|worst|biggest|only|first|last|real|one)|i (can'?t|never|thought|was|just)|you (won'?t|have to|need|should|are|can'?t|never)|"
@@ -123,6 +124,7 @@ def candidates(words, duration, series, profile="auto", n=40, win=20, min_sep=25
         return []
     wsum = sum(prof[k] for k in sig)
     comb = [sum(prof[k] * sig[k][i] for k in sig) / wsum for i in range(int(duration) + 1)]
+    zloc = {k: zscore_local(v) for k, v in series.items() if any(v) and k in prof and prof[k] > 0}  # how far above its OWN baseline (a dull VOD still has a "top 1%")
     picks, taken = [], []
     for t in sorted(range(len(comb)), key=lambda i: -comb[i]):
         if all(abs(t - u) >= min_sep for u in taken):
@@ -139,7 +141,13 @@ def candidates(words, duration, series, profile="auto", n=40, win=20, min_sep=25
             h = hook_score(c["text"])
         else:  # (almost) no speech here: an audio/visual/chat/event highlight
             c, h = _event_clip(_refine_peak(t, {k: v for k, v in series.items() if k in prof and prof[k] > 0}), duration, cuts, series.get("audio")), 0.5
-        c.update(score=round((1 - HOOK_W) * comb[t] + HOOK_W * h, 4), hook=round(h, 2), peak=t, signals={k: round(sig[k][t], 2) for k in sig})
+            if words:  # a few spoken words ("NO WAY!") must not be cut in half by a time-based window
+                s0, e0, iss = B.snap_event(words, c["final_start"], c["final_end"], duration, sents)
+                c.update(final_start=s0, final_end=e0, issues=iss, boundary_quality=B.quality(iss))
+        zs = {k: z[min(len(z) - 1, t)] for k, z in zloc.items()}
+        ev = round(max(zs.values()), 2) if zs else 0.0
+        c.update(score=round((1 - HOOK_W) * comb[t] + HOOK_W * h, 4), hook=round(h, 2), peak=t, signals={k: round(sig[k][t], 2) for k in sig},
+                 evidence=ev, evidence_z=zs, weak_evidence=ev < WEAK_Z)
         out.append(c)
     return dedupe(sorted(out, key=lambda c: -c["score"]))[:n]
 

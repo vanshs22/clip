@@ -158,6 +158,41 @@ def refine(words, i0, i1, sents=None, setup=MAX_SETUP_SENT, min_s=MIN_S, max_s=M
     return clip
 
 
+def snap_event(words, start, end, duration, sents=None, reach=6.0):
+    """A time-based window (event clip: gameplay, a flash, a shout) may still contain a few spoken words. Never cut one: if a cut falls inside a word or inside
+    a sentence, move it out to the word edge / sentence edge (at most `reach` s). -> (start, end, issues)."""
+    if not words:
+        return start, end, []
+    sents = sents or sentences(words)
+    for k, (a, b) in enumerate(sents):
+        sa, sb = words[a]["s"], words[b]["e"]
+        if sa < start < sb and start - sa <= reach:
+            start = sa - PAD_IN
+        if sa < end < sb and sb - end <= reach:
+            end = sb + PAD_OUT
+    start, end = max(0.0, start), min(duration, end)
+    inside = [i for i, w in enumerate(words) if w["s"] >= start - 0.01 and w["e"] <= end + 0.01]
+    if not inside:
+        return start, end, []
+    issues = validate(words, {"final_words": [inside[0], inside[-1]], "final_start": start, "final_end": end}, sents=sents)
+    return round(start, 3), round(end, 3), [i for i in issues if i not in ("too_short", "missing_setup", "unanswered_question")]
+
+
+def shift_sentences(words, final_words, end=0, start=0, complete=False, sents=None):
+    """Move a clip's bounds in whole sentences (the editor's unit). end=+N adds N sentences at the end (-N removes); start=-N pulls N sentences of setup in
+    (+N drops N); complete=True first finishes a cut-off thought and a question's answer with the same rules as selection. -> a packed clip dict
+    (final_start/final_end/final_words/text), padding and neighbour limits from real word times."""
+    sents = sents or sentences(words)
+    f0, f1 = final_words
+    k0, k1 = _sent_of(sents, f0), _sent_of(sents, f1)
+    if complete:
+        k1 = max(k1, _sent_of(sents, refine(words, f0, f1, sents)["final_words"][1]))
+    k1 = min(len(sents) - 1, max(k0, k1 + int(end)))
+    k0 = max(0, min(k1, k0 + int(start)))
+    a, b = sents[k0][0], sents[k1][1]
+    return _pack(words, a, b, a, b)
+
+
 def _pack(words, i0, i1, f0, f1):
     prev_e = words[f0 - 1]["e"] if f0 > 0 else 0.0
     next_s = words[f1 + 1]["s"] if f1 + 1 < len(words) else words[f1]["e"] + PAD_OUT

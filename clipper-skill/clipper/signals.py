@@ -293,3 +293,23 @@ def ocr_series(path, duration, every=5):
             for i in range(k * every, min(len(s), (k + 1) * every)):
                 s[i] = score
     return s
+
+
+def zscore_local(v, win=600):
+    """Each sample against ITS OWN neighbourhood (rolling median +- MAD over `win` s), so one hot minute in a dull VOD stands out as dull-but-hottest, not 'top 1%'.
+    Returns z-scores; ~0 is ordinary, >3 is a real spike. Used as evidence strength, not as a replacement for the rank fusion."""
+    n = len(v)
+    if not n:
+        return []
+    step = max(1, win // 20)
+    pts = list(range(0, n, step))
+    med, dev = {}, {}
+    for i in pts:
+        seg = sorted(v[max(0, i - win // 2):min(n, i + win // 2 + 1)])
+        m = seg[len(seg) // 2]
+        med[i], dev[i] = m, sorted(abs(x - m) for x in seg)[len(seg) // 2]
+    out = []
+    for i in range(n):
+        k = pts[min(len(pts) - 1, round(i / step))]  # nearest sampled neighbourhood (pts are multiples of step)
+        out.append(round((v[i] - med[k]) / (1.4826 * dev[k] + 1e-6 if dev[k] > 1e-9 else 1.0), 2))
+    return out

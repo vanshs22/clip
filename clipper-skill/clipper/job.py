@@ -173,21 +173,10 @@ EDIT_KEYS = {"caption_y", "start_sentences", "end_sentences", "complete", "start
 
 
 def _by_sentence(c, words, ops):
-    """Chat edits in the editor's units: whole sentences. end_sentences +N adds N sentences at the end (-N removes), start_sentences -N pulls N sentences of
-    setup in at the front (+N drops N), complete=True finishes a cut-off thought and any question's answer (the same completeness rules as selection).
-    The bounds are re-packed from real word times (padding, neighbour limits); the audio check runs afterwards."""
+    """Chat edits in the editor's units: whole sentences (boundaries.shift_sentences). The audio edge check runs afterwards."""
     from . import boundaries as B
-    sents = B.sentences(words)
-    f0, f1 = c["final_words"]
-    k0, k1 = B._sent_of(sents, f0), B._sent_of(sents, f1)
-    if ops.get("complete"):
-        out = B.refine(words, f0, f1, sents)
-        k1 = max(k1, B._sent_of(sents, out["final_words"][1]))
-    k1 = min(len(sents) - 1, max(k0, k1 + int(ops.get("end_sentences") or 0)))
-    k0 = max(0, min(k1, k0 + int(ops.get("start_sentences") or 0)))
-    a, b = sents[k0][0], sents[k1][1]
-    p = B._pack(words, a, b, a, b)
-    c["final_start"], c["final_end"], c["final_words"] = p["final_start"], p["final_end"], [a, b]
+    p = B.shift_sentences(words, c["final_words"], end=ops.get("end_sentences") or 0, start=ops.get("start_sentences") or 0, complete=bool(ops.get("complete")))
+    c["final_start"], c["final_end"], c["final_words"] = p["final_start"], p["final_end"], p["final_words"]
 
 
 def edit_clip(j, cid, ops):
@@ -381,7 +370,7 @@ def _candidates(j, o):
     d = src["info"]["duration"]
     prof = score.auto_profile(words, d, sig) if o["profile"] == "auto" else o["profile"]
     series = {k: sig.get(k, []) for k in ("speech", "audio", "visual", "chat", "events", "ocr", "heat")}
-    cs = score.candidates(words, d, series, prof, cuts=sig.get("cuts"), reaction=sig.get("events"))
+    cs = score.candidates(words, d, series, prof, n=min(120, max(40, int(o["clips"]) * 4)), cuts=sig.get("cuts"), reaction=sig.get("events"))
     if o.get("live_events") and Path(o["live_events"]).exists():  # candidates found during the stream: same refinement, small evidence bonus
         cs = score.dedupe(sorted(cs + score.live_candidates(words, d, jload(o["live_events"], []), sig.get("cuts")), key=lambda c: -c["score"]))
     flat = [c for c in cs if S.flat_share(sig.get("detail"), c["final_start"], c["final_end"]) >= S.FLAT_SHARE]  # ad breaks, "starting soon", solid/blurred slates are not moments

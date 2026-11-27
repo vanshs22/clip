@@ -93,6 +93,23 @@ def cmd_judge(a):
         J.run(j, "select", log=lambda *_: None)
         print("judgments and carried-over edits cleared; candidates re-ranked with local scores only")
         return
+    if a.order:  # head-to-head ranking of the finalists: {"order": [key, ...]} best first
+        pk = jload(pk_path)
+        if not pk:
+            sys.exit(f"no packet: run `clipper judge {j.id}` first")
+        try:
+            keys, errs = JG.validate_order(json.loads(Path(a.order).read_text()), pk)
+        except (OSError, json.JSONDecodeError) as e:
+            sys.exit(f"order file unreadable: {e}")
+        if errs:
+            sys.exit("REJECTED: " + "; ".join(errs))
+        cur = JG.load(j.p("judgments.json"))
+        cur["__order__"] = keys
+        jsave(j.p("judgments.json"), cur)
+        j.invalidate("select")
+        J.run(j, "select", log=lambda *_: None)
+        print(f"ranking of {len(keys)} finalists applied (weight {JG.ORDER_W:.0%} of the final score)")
+        return
     if a.submit:
         pk = jload(pk_path)
         if not pk:
@@ -543,7 +560,7 @@ def main(argv=None):
     s.add_argument("--auto-polish", action="store_true", help="(default on) accepted for compatibility")
     s.set_defaults(f=cmd_run)
     s = sp.add_parser("judge", help="the IDE model scores the candidates: writes judge/packet.json; --submit FILE applies the model's scores")
-    s.add_argument("job"), s.add_argument("--submit", metavar="FILE"), s.add_argument("--frames", action="store_true", help="also write a labelled frame strip per candidate and contact sheets (for event/gaming clips)"), s.add_argument("--reset", action="store_true", help="forget all scores and carried-over edits (drops, captions, layouts) and start the judging over")
+    s.add_argument("job"), s.add_argument("--submit", metavar="FILE"), s.add_argument("--order", metavar="FILE", help='{"order":[key,...]} best first: head-to-head ranking of the finalists'), s.add_argument("--frames", action="store_true", help="also write a labelled frame strip per candidate and contact sheets (for event/gaming clips)"), s.add_argument("--reset", action="store_true", help="forget all scores and carried-over edits (drops, captions, layouts) and start the judging over")
     s.set_defaults(f=cmd_judge)
     s = sp.add_parser("captions", help="show a clip's captions / apply the model's edits (fix text, emphasis words, emoji)")
     s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--set", metavar="FILE"), s.add_argument("--clear", action="store_true")
