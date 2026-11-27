@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased (upgrade pass: clean cuts, finder, chat edits, look)
+### Cut quality
+- **Audio-verified cuts** (`edges.py`): every cut moves to the real speech onset/offset in the waveform (never into a neighbour word); continuous speech cuts at the quietest frame and flags `cut_in_speech`. Render QC warns `edge_speech_start/end`.
+- Laughter tail only extends on real laughter (sound-event probabilities >= 0.5; they were all truthy, adding ~6 s of dead tail).
+- Event windows with a few spoken words never cut a word or sentence in half. CJK/Arabic/Devanagari sentence ends. Whisper VAD pad explicit (400 ms).
+- Live candidates refine around the flagged moment (`peak_t`), not the whole 180 s window.
+### Finder
+- Candidates carry `evidence` (std-devs over their own rolling baseline) and `weak_evidence`; pool up to 60 judged, `candidates` n scales with `--clips`; unjudged event clips are no longer discounted.
+- Multi-word hype/laughter phrases ("oh my god", "no way", "ha ha") score. Whisper `initial_prompt` from channel, title and the audience's emotes.
+- Judge: `start_ok` / `end_ok` (a false adds one sentence and re-checks), head-to-head `--order` ranking blended at 25%.
+### Chat edits
+- `clipper edit`: `--complete`, `--end-sentences N`, `--start-sentences N`, `--caption-y N`; changed bounds are locked across re-judging. MCP `edit_clip` has the same. SKILL.md 5b maps plain requests to commands.
+### Look
+- `--platform` safe zones (`platforms.py`) lift captions out of the app UI band; length warning; `metadata.json` gets `social` (title, description, hashtags).
+- Captions measured in the real font (overflow check can now fail), karaoke sweep covers pauses, hook text wraps/shrinks instead of truncating, `story_filler` ffmpeg crash fixed, `low_res_source` only above a 2.2x stretch.
+### Team
+- `agents/`: 12 role files and the scorecard/loop spec; `kaggle/`: notebook + README (written, not run on Kaggle).
+### Not done / not verified
+- No stream benchmark yet (needs rights-cleared footage and labels); weights are still hand-set. Edge snapping is tested on synthetic audio, not yet on real speech. Live transcription thread, forced alignment, pitch-based excitement, Twitch/Kick viewer-clip signals, SFX and jump-cut removal are not built.
+
 ## Unreleased
 ### Changed (breaking)
 - **No API key, no provider calls.** `llm.py`, `--mode`, `--max-usd/--max-calls/--max-tokens`, `OPENAI_API_KEY`, Ollama are gone. The model in your IDE is the judge: `clipper run` pauses at `awaiting_judge`; `clipper judge JOB` writes `judge/packet.json`; the model scores each candidate (hook, payoff, emotion, value, shareability, standalone, hook type, title, headline, reason, flags, optional start/end words) and submits with `clipper judge JOB --submit FILE` (strict validation, rejected items come back with reasons). `clipper continue JOB --export DIR` finishes. `--no-judge` runs unattended with local scores. MCP: `get_judging_packet`, `submit_judgments`, `continue_job`.

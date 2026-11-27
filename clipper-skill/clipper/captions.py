@@ -59,6 +59,32 @@ def style(name_or_dict, style_file=None):
     return st
 
 
+_FONT_CACHE = {}
+
+
+def font_file(name):
+    """Bundled font file for a family name ("Poppins ExtraBold" -> Poppins-ExtraBold.ttf, "Anton" -> Anton-Regular.ttf)."""
+    key = re.sub(r"\s+", "", name).lower()
+    for f in sorted(FONTS.glob("*.ttf")):
+        if f.stem.lower().replace("-", "") == key or f.stem.lower().replace("-regular", "").replace("-", "") == key:
+            return f
+    return None
+
+
+def text_width(text, p, size):
+    """Pixel width of `text` in the preset's real font at `size` (PIL), plus its letter spacing. Falls back to 0.62 em/char (uppercase heavy fonts) without PIL."""
+    f = font_file(p["font"])
+    t = text.upper() if p["upper"] else text
+    try:
+        from PIL import ImageFont
+        key = (str(f), size)
+        if key not in _FONT_CACHE:
+            _FONT_CACHE[key] = ImageFont.truetype(str(f), size)
+        return _FONT_CACHE[key].getlength(t) + p["spacing"] * len(t)
+    except Exception:
+        return len(t) * size * 0.62
+
+
 def _t(x):
     x = max(0.0, x)
     return f"{int(x // 3600)}:{int(x % 3600 // 60):02d}:{x % 60:05.2f}"
@@ -68,25 +94,31 @@ def _clean(w):
     return re.sub(r"[{}\\]", "", w)
 
 
-def chunks(words, p, scale=1.0):
-    """Group words into short lines; break on punctuation, pauses, word count, character limit, or estimated overflow (never overflows the frame)."""
-    maxw = int((W - 160) / (p["size"] * scale * 0.58))
-    if p.get("max_chars"):
-        maxw = min(maxw, int(p["max_chars"]))
+def safe_width(p, safe=None):
+    """Widest a caption line may be: the frame minus margins (and the platform's side zone, which also keeps it off the action buttons)."""
+    m = max(80, (safe or {}).get("side", 0))
+    return W - 2 * m
+
+
+def chunks(words, p, scale=1.0, safe=None):
+    """Group words into short lines; break on punctuation, pauses, word count, or when the line would be wider than the safe width in the REAL font."""
+    size, lim = int(p["size"] * scale), safe_width(p, safe)
+    maxc = int(p["max_chars"]) if p.get("max_chars") else 0
     out, cur = [], []
     for k, w in enumerate(words):
         cur.append(w)
         nxt = words[k + 1] if k + 1 < len(words) else None
-        n = sum(len(x["w"]) + 1 for x in cur) + (len(nxt["w"]) + 1 if nxt else 0)
-        if nxt is None or len(cur) >= p["words"] or END.search(w["w"]) or nxt["s"] - w["e"] > 0.6 or n > maxw:
+        line = " ".join(x["w"] for x in cur + ([nxt] if nxt else []))
+        if nxt is None or len(cur) >= p["words"] or END.search(w["w"]) or nxt["s"] - w["e"] > 0.6 or text_width(line, p, size) > lim or (maxc and len(line) > maxc):
             out.append(cur)
             cur = []
     return out
 
 
-def overflow(words, p, scale=1.0):
-    """Number of caption groups whose estimated width exceeds the safe width (should always be 0 given chunks())."""
-    return sum(1 for ch in chunks(words, p, scale) if sum(len(x["w"]) + 1 for x in ch) * p["size"] * scale * 0.58 > W - 100)
+def overflow(words, p, scale=1.0, safe=None):
+    """Caption groups wider than the safe width, measured in the real font. 0 unless a single word alone is too wide."""
+    size, lim = int(p["size"] * scale), safe_width(p, safe)
+    return sum(1 for ch in chunks(words, p, scale, safe) if text_width(" ".join(x["w"] for x in ch), p, size) > lim)
 
 
 def _fx(p, dur):
@@ -283,19 +315,20 @@ def card_lines(text, height):
     return lines, 40
 
 
-def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=None, speaker_at=None, hook=None, progress=None, cap=None, card=None):
+def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=None, speaker_at=None, hook=None, progress=None, cap=None, card=None, safe=None):
     """words: only the clip's words (absolute times; "i" = transcript index if known). start: clip start in source time. speaker_at(t) -> speaker index or None.
     hook: headline text shown in a box at the top for the first 3 s. progress: clip duration in s -> a thin bar along the bottom that fills over the clip.
     cap: the clip's caption dict (emphasis/emoji flags and the model's edits)."""
     p = style(preset, style_file) if not isinstance(preset, dict) or "font_is_system" not in preset else preset
-    size, mv = int(p["size"] * scale), p["mv"] + y_offset
+    size, mv = int(p["size"] * scale), max(p["mv"], (safe or {}).get("bottom", 0)) + y_offset  # never under the platform UI band
+    side = max(80, (safe or {}).get("side", 0))
     base = p["hi"] if p["mode"] == "karaoke" else p["primary"]
     ocol = p["box_color"] if p["border"] == 3 else p["outline_color"]
     lines = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "WrapStyle: 2", "ScaledBorderAndShadow: yes", "",
         "[V4+ Styles]",
         "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding",
-        f"Style: Default,{p['font']},{size},{base},{p['primary']},{ocol},&H80000000,{p['bold']},0,0,0,100,100,{p['spacing']},0,{p['border']},{p['outline']},{p['shadow']},{p['align']},80,80,{mv},1",
+        f"Style: Default,{p['font']},{size},{base},{p['primary']},{ocol},&H80000000,{p['bold']},0,0,0,100,100,{p['spacing']},0,{p['border']},{p['outline']},{p['shadow']},{p['align']},{side},{side},{mv},1",
         f"Style: Hook,Anton,84,{WHITE},{WHITE},&H002D2DFF,&H80000000,0,0,0,0,100,100,0,0,3,18,0,8,60,60,260,1",
         "Style: Card,Poppins ExtraBold,60,&H00141414,&H00141414,&H00141414,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,96,96,0,1",
         "", "[Events]", "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text",
@@ -318,7 +351,7 @@ def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=Non
         return f"{{\\c{col}&{extra}}}{t}{reset}"
 
     cw = prepare(words, p, cap)
-    for ch in chunks(cw, p, scale):
+    for ch in chunks(cw, p, scale, safe):
         t0, t1 = ch[0]["s"] - start, ch[-1]["e"] - start
         fx = _fx(p, t1 - t0)
         if p["mode"] in ("plain", "speaker"):
@@ -328,7 +361,7 @@ def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=Non
                 col = f"{{\\c{SPEAKER_COLORS[k % len(SPEAKER_COLORS)]}&}}" if k is not None else ""
             ev(t0, t1, f"{fx}{col}" + " ".join(piece(w) if p["mode"] == "plain" else w["_t"] for w in ch))
         elif p["mode"] == "karaoke":
-            ev(t0, t1, fx + " ".join(f"{{\\kf{max(1, round((w['e'] - w['s']) * 100))}}}{w['_t']}" for w in ch))
+            ev(t0, t1, fx + " ".join(f"{{\\kf{max(1, round(((ch[k + 1]['s'] if k + 1 < len(ch) else w['e']) - w['s']) * 100))}}}{w['_t']}" for k, w in enumerate(ch)))
         else:  # pop: active word recoloured (and boxed if hi_outline); type: words accumulate
             for k, w in enumerate(ch):
                 a = w["s"] - start
@@ -342,11 +375,23 @@ def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=Non
         lines.append(f"Dialogue: 0,{_t(0)},{_t(dur_c)},Card,,0,0,0,,{{\\an7\\pos(0,0)\\1c&H00FFFFFF&\\bord0\\shad0\\p1}}{_rrect(40, 60, W - 40, y1 - 40, 36)}")
         lines.append(f"Dialogue: 1,{_t(0)},{_t(dur_c)},Card,,0,0,{top},,{{\\fs{csz}}}" + "\\N".join(cl))
     if hook:
-        h = "\\N".join(textwrap.wrap(_clean(str(hook)).upper(), 16, break_long_words=False)[:3])
-        lines.append(f"Dialogue: 2,{_t(0)},{_t(3)},Hook,,0,0,0,,{{\\fad(120,200)}}{h}")
+        hl, hs = hook_lines(hook)
+        lines.append(f"Dialogue: 2,{_t(0)},{_t(3)},Hook,,0,0,0,,{{\\fad(120,200)}}{{\\fs{hs}}}" + "\\N".join(hl))
     if progress:
         lines.append(f"Dialogue: 2,{_t(0)},{_t(progress)},Default,,0,0,0,,{{\\an7\\pos(0,{H - 22})\\1c&H00FFFFFF&\\bord0\\shad0\\fscx0\\t(0,{int(progress * 1000)},\\fscx100)\\p1}}m 0 0 l {W} 0 {W} 14 0 14")
     return "\n".join(lines) + "\n"
+
+
+def hook_lines(text):
+    """Headline lines + font size: wrap wider and shrink before ever dropping words; only a really long text ends in an ellipsis (it used to lose everything after 48 chars)."""
+    t = _clean(str(text)).upper().strip()
+    for width, fs, maxl in ((16, 84, 3), (20, 68, 4), (24, 56, 5)):
+        ls = textwrap.wrap(t, width, break_long_words=False)
+        if len(ls) <= maxl:
+            return ls, fs
+    ls = textwrap.wrap(t, 24, break_long_words=False)[:5]
+    ls[-1] = ls[-1].rstrip(".,;:") + "…"
+    return ls, 56
 
 
 def install_fonts(dst):

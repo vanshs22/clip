@@ -31,7 +31,11 @@ def export(j, out, include_failing=False):
         if c["file"] and (c["pass"] or include_failing):
             shutil.copy(c["file"], out / Path(c["file"]).name)
             p = next(p for p in plan["clips"] if p["id"] == c["id"])
-            meta.append({"file": Path(c["file"]).name, "title": p.get("title", ""), "start": c["start"], "end": c["end"], "text": p["text"], "score": c["score"],
+            from . import platforms
+            ht = (p.get("judge") or {}).get("hook_type")
+            meta.append({"file": Path(c["file"]).name, "title": p.get("title", ""), "social": {"title": (p.get("headline") if p.get("headline") not in (None, "auto") else None) or p.get("hook_text") or p.get("title", ""),
+                         "description": (p.get("reason") or "")[:200], "hashtags": platforms.hashtags(p.get("title", ""), ht, j.opts.get("platform", "universal"))},
+                         "start": c["start"], "end": c["end"], "text": p["text"], "score": c["score"],
                          "boundary_quality": c.get("boundary_quality"), "warnings": c.get("warnings", []), "issues": c["issues"]})
         else:
             skipped_clips.append({"id": c["id"], "issues": c["issues"]})

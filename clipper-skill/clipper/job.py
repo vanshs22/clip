@@ -11,14 +11,14 @@ ART = {"ingest": "source.json", "transcribe": "transcript.json", "signals": "sig
        "select": "plan.json", "speakers": "speakers.json", "render": "render.json", "qc": "report.json"}
 DEFAULTS = {"clips": 10, "profile": "auto", "style": "auto", "model": "balanced", "chat": None, "cookies": None,
             "transcript": None, "fast": False, "chat_full": False, "draft": False, "upscale": "auto", "speakers": "auto",
-            "quality": "normal", "live_events": None, "style_file": None, "logo": None, "fade": False}
+            "quality": "normal", "live_events": None, "style_file": None, "logo": None, "fade": False, "platform": "universal"}
 # which options each stage's result depends on. Upstream stages are chained in automatically, so e.g. `clips` (select) invalidates
 # select/speakers?/render/qc but never ingest/transcribe/signals/candidates; `style` is only consulted at render time.
 STAGE_OPTS = {
     "ingest": ("cookies", "chat_full"), "transcribe": ("model", "transcript", "fast"), "signals": ("chat",),
     "candidates": ("profile", "live_events"),
     "select": ("clips", "upscale"),
-    "speakers": ("speakers",), "render": ("draft", "style", "style_file", "logo", "fade", "quality", "upscale"), "qc": ("draft",),
+    "speakers": ("speakers",), "render": ("draft", "style", "style_file", "logo", "fade", "quality", "upscale", "platform"), "qc": ("draft",),
 }
 DEPS = {"ingest": [], "transcribe": ["ingest"], "signals": ["transcribe"], "candidates": ["signals"], "select": ["candidates"],
         "speakers": ["transcribe", "select"], "render": ["select", "speakers"], "qc": ["render"]}
@@ -444,7 +444,7 @@ def _render(j, o):
     src, words, plan = jload(j.p("source.json")), jload(j.p("transcript.json"))["words"], jload(j.p("plan.json"))
     cuts = (jload(j.p("signals.json")) or {}).get("cuts", [])
     spk = jload(j.p("speakers.json"))
-    ro = {"style": o["style"], "profile": (plan or {}).get("profile") or o.get("profile"), "style_file": o.get("style_file"), "logo": o.get("logo"), "fade": o.get("fade"), "src_fp": src["fingerprint"],
+    ro = {"style": o["style"], "profile": (plan or {}).get("profile") or o.get("profile"), "style_file": o.get("style_file"), "logo": o.get("logo"), "fade": o.get("fade"), "platform": o.get("platform", "universal"), "src_fp": src["fingerprint"],
           "quality": QUALITY.get(o.get("quality", "normal"), QUALITY["normal"])}
     out, log = {}, []
     todo = [c for c in plan["clips"] if not c.get("dropped")]
@@ -474,7 +474,7 @@ def _qc(j, o):
         iss = list(c.get("issues", []))
         warns = list(c.get("warn", []))
         if f:
-            ri, _, rw = R.qc(f, c, ren["draft"], detail=(jload(j.p("signals.json"), {}) or {}).get("detail"))
+            ri, _, rw = R.qc(f, c, ren["draft"], detail=(jload(j.p("signals.json"), {}) or {}).get("detail"), platform=o.get("platform", "universal"))
             iss += ri
             warns += rw
         else:

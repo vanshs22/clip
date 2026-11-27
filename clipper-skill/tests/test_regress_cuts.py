@@ -170,3 +170,53 @@ def test_event_window_never_cuts_a_spoken_word_or_sentence():
     s_, e_, issues = B.snap_event(ws, ws[4]["s"] + 0.1, ws[6]["e"] - 0.1, 60.0)  # both cuts land inside spoken words
     assert s_ <= ws[3]["s"] + 1e-6 and e_ >= ws[8]["e"], (s_, e_)
     assert "truncates_word" not in issues
+
+
+# ------------------------------------------------------------ look: real text measurement, karaoke sync, hook wrap, safe zones, platform
+def _cap_words(text, wd=0.3, gap=0.1):
+    return words([text], wd=wd, gap=gap)
+
+
+def test_captions_are_measured_in_the_real_font_and_never_overflow():
+    from clipper import captions as C
+    p = C.style("bold_pop")
+    ws = _cap_words("WHICH ENTERTAINMENT COMPANIES ANNOUNCED INTERNATIONAL PARTNERSHIPS YESTERDAY MORNING")
+    assert C.overflow(ws, p) == 0
+    for ch in C.chunks(ws, p):
+        assert C.text_width(" ".join(x["w"] for x in ch), p, p["size"]) <= C.W - 160
+    assert C.overflow(_cap_words("SUPERCALIFRAGILISTICEXPIALIDOCIOUSSUPERCALIFRAGILISTIC"), p) == 1  # one unbreakable word: reported, not hidden
+
+
+def test_karaoke_sweep_covers_the_pauses_so_it_stays_in_sync():
+    from clipper import captions as C
+    ws = words(["one two three four."], wd=0.3, gap=0.5)  # long gaps between words
+    ass = C.build(ws, 0.0, "karaoke")
+    ks = [int(x) for x in __import__("re").findall(r"\\kf(\d+)", ass)]
+    span = ws[-1]["e"] - ws[0]["s"]
+    assert abs(sum(ks) / 100 - span) < 0.06, (ks, span)
+
+
+def test_hook_wraps_and_shrinks_instead_of_truncating():
+    from clipper import captions as C
+    ls, fs = C.hook_lines("He quit his job to build this and nobody believed him until the very last day")
+    assert "BELIEVED" in " ".join(ls) and "DAY" in " ".join(ls) and fs < 84
+    ls, fs = C.hook_lines("short hook")
+    assert ls == ["SHORT HOOK"] and fs == 84
+    ls, _ = C.hook_lines("word " * 80)
+    assert ls[-1].endswith("…")
+
+
+def test_safe_zone_lifts_low_presets_and_platform_limits():
+    from clipper import captions as C, platforms as P
+    ws = _cap_words("This sits low in the frame today.")
+    low = C.build(ws, 0.0, "cinematic")
+    safe = C.build(ws, 0.0, "cinematic", safe=P.get("universal")["safe"])
+    mv = lambda a: int(__import__("re").search(r"Style: Default,.*?,(\d+),1\n", a).group(1))
+    assert mv(low) == 250 and mv(safe) >= 480
+    assert P.get("nonsense") == P.PLATFORMS["universal"] and P.get("none")["safe"] is None
+    assert P.hashtags("The biggest comeback ever", "story", "shorts")[0] == "#shorts"
+
+
+def test_low_res_warning_only_when_really_stretched():
+    from clipper import render as R_
+    assert 1920 / 1080 < R_.LOW_RES_UP < 1920 / 720

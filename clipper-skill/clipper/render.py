@@ -2,10 +2,12 @@
 and quality settings, so an edit re-renders only that clip and a render from a different source/config is never reused."""
 import os, re, shutil, sys, threading
 from pathlib import Path
-from . import captions, extras, speaker, upscale, layouts
+from . import captions, extras, speaker, upscale, layouts, platforms
 from .util import digest, ffmpeg, probe, run, jsave, note_skipped, sha256_file
 
 W, H = 1080, 1920
+FILLER = ("filler", "story_filler")  # layouts that take a looping filler video as an extra ffmpeg input
+LOW_RES_UP = 2.2  # warn only when the picture is stretched more than this: a 1080p source cropped to 9:16 is 1.78x and is normal, 720p is 2.67x
 _ENC = []
 
 # encoder -> function(crf) giving quality arguments. NVENC/QSV/AMF/VideoToolbox have no -crf: each uses its own constant-quality control.
@@ -178,7 +180,7 @@ def preview_frame(src, info, t, layout, out, lay=None, filler=None, w=540, h=960
                          f",drawtext=fontfile='{fnt}':text='{k / 10:.1f}':x=4:y=h*{k}/10+4:fontsize={fs}:fontcolor=yellow:box=1:boxcolor=black@0.6" for k in range(1, 10))
         vf = f"[0:v]scale=1280:-2,drawgrid=w=iw/10:h=ih/10:t=2:c=white@0.55{labels}[v]"
     else:
-        if lay and layout == "filler":
+        if lay and layout in FILLER:
             lay = {**lay, "filler_idx": 1}
             cmd += ["-stream_loop", "-1", "-i", filler]
         ass = None
@@ -265,7 +267,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
     spec = {k: clip.get(k) for k in ("final_start", "final_end", "layout", "zoom", "zooms", "focus_x", "id", "broll", "music", "audio", "upscale", "interpolate",
                                      "regions", "pct", "swap", "filler", "headline", "progress", "card")}
     spec.update(style=sty, cap=cap, emoji_v=1, style_file=sha256_file(sfile) if sfile and Path(sfile).is_file() else None, draft=draft,
-                src=opts.get("src_fp"), logo=opts.get("logo"), fade=opts.get("fade"), quality=opts.get("quality"), intro=opts.get("intro"), outro=opts.get("outro"),
+                src=opts.get("src_fp"), logo=opts.get("logo"), fade=opts.get("fade"), platform=opts.get("platform"), cap_v=2, quality=opts.get("quality"), intro=opts.get("intro"), outro=opts.get("outro"),
                 reliable_spk=bool((spk or {}).get("reliable")))
     out = out_dir / f"clip_{clip['id']:02d}{'_draft' if draft else ''}_{digest(spec)}.mp4"
     if out.exists() and not force:
@@ -294,7 +296,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
     if (sty != "none" and cw) or hook or clip.get("progress") or card:
         cw = cw if sty != "none" else []
         st = captions.style(sty if sty != "none" else "bold_pop", sfile)
-        txt = captions.build(cw, s, st, cap.get("scale", 1.0), y_offset=int(cap.get("y", 0)), speaker_at=_speaker_lookup(spk), hook=hook, progress=dur if clip.get("progress") else None, cap=cap, card=card)
+        txt = captions.build(cw, s, st, cap.get("scale", 1.0), y_offset=int(cap.get("y", 0)), safe=(platforms.get(opts.get("platform"))["safe"]), speaker_at=_speaker_lookup(spk), hook=hook, progress=dur if clip.get("progress") else None, cap=cap, card=card)
         if sty != "none":
             emo = [dict(x, y=captions.emoji_y(st, cap.get("scale", 1.0))) for x in captions.emoji_events(cw, s, st, cap, dur)]
         (out_dir / f"clip_{clip['id']:02d}.ass").write_text(txt, encoding="utf-8")
@@ -325,7 +327,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
         zooms = []
     # --- source: original, or an AI-upscaled copy of just this segment
     up = (H / info["height"]) if layout_is_fill(clip, info) else (W / max(1, info["width"]))
-    low = up >= 1.5
+    low = up >= LOW_RES_UP
     ss, inp, vinfo = s, os.path.abspath(src), info
     if low and not draft and clip.get("upscale", "auto") == "ai" and upscale.available():  # opt-in: see upscale.py
         inp = str(upscale.upscale_clip(src, s, e, out_dir, info["fps"]))
@@ -344,10 +346,10 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
     logo = {"file": opts["logo"], "pos": opts.get("logo_pos", "tr")} if opts.get("logo") and Path(opts["logo"]).is_file() else None
     if logo:
         extra += ["-i", logo["file"]]
-    if lay and layout == "filler":
+    if lay and layout in FILLER:
         lay["filler_idx"] = 1 + len(broll) + (1 if logo else 0)
         extra += ["-stream_loop", "-1", "-i", filler]
-    first_emoji = 1 + len(broll) + (1 if logo else 0) + (1 if lay and layout == "filler" else 0)
+    first_emoji = 1 + len(broll) + (1 if logo else 0) + (1 if lay and layout in FILLER else 0)
     for x in emo:
         extra += ["-loop", "1", "-i", x["file"]]
     mus = clip.get("music") if clip.get("music") and os.path.exists(clip["music"]["file"]) else None
@@ -397,7 +399,7 @@ def _wrap(out, intro, outro, out_dir, qual):
     os.replace(tmp, out)
 
 
-def qc(path, clip, draft=False, intro_outro=False, detail=None):
+def qc(path, clip, draft=False, intro_outro=False, detail=None, platform=None):
     """Render-level checks -> (issues, info, warnings). Issues fail the clip; warnings are advisory (e.g. a frozen picture can be legitimate).
     Boundary/duplicate checks run earlier in boundaries.validate and the plan stage."""
     issues, warns, info = [], [], probe(path)
@@ -428,6 +430,9 @@ def qc(path, clip, draft=False, intro_outro=False, detail=None):
             for side, t in (("start", 0.0), ("end", info["duration"])):
                 if _E.speech_at_edge(x, 16000, t, side):
                     warns.append(f"edge_speech_{side}")
+    mx = platforms.get(platform)["max_s"] if platform else None
+    if mx and want > mx:
+        warns.append(f"over_platform_limit:{want:.0f}s>{mx}s")
     if detail:  # picture detail of the SOURCE over this clip's window (signals.json): an ad-break slate, solid colour or blurred gradient is not a clip
         from . import signals as _S
         if _S.flat_share(detail, clip["final_start"], clip["final_end"]) >= _S.FLAT_SHARE:
