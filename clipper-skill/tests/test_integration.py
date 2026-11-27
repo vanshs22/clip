@@ -109,7 +109,7 @@ class FakeWord:
 class FakeModel:
     calls = []
 
-    def transcribe(self, wav, word_timestamps, vad_filter, language):
+    def transcribe(self, wav, word_timestamps, vad_filter, language, vad_parameters=None, **kw):
         FakeModel.calls.append(wav)
         return [FakeSeg([FakeWord("hello", 1.0, 1.4), FakeWord("there", 1.5, 1.9), FakeWord("edge", 1195.0, 1195.4), FakeWord("overlap", 1205.0, 1205.4)])], None
 
@@ -349,7 +349,7 @@ def test_e2e_fast_mode_transcribes_only_the_windows_the_cheap_signals_choose(tmp
     v = synth.make_video(tmp_path / "long.mp4", dur=120, a_windows=[(0, 120)], beeps=[40, 41, 42, 90, 91], cuts=[40])
     asked = []
 
-    def fake(mp, src, a, length, wav, language):
+    def fake(mp, src, a, length, wav, language, prompt=""):
         asked.append((a, a + length))
         return [{"w": "hello", "s": a + 1, "e": a + 1.3, "p": 1.0}], "en"
     monkeypatch.setattr(T, "_model", lambda profile: (None, None))
