@@ -92,3 +92,31 @@ def test_edge_energy_metric_flags_a_cut_word():
     x = _burst()
     assert edges.speech_at_edge(x, SR, 1.5, "end")      # clip ends in the middle of speech
     assert not edges.speech_at_edge(x, SR, 3.0, "end")  # clip ends in silence
+
+
+# ------------------------------------------------------------ chat edits: sentence-based extend / complete, locked bounds, multilingual ends
+def test_sentence_edits_extend_complete_and_shorten():
+    from clipper import job as J
+    ws = words(["First idea is here now.", "Second part follows right after.", "Why did that happen?", ("Because nobody planned for it at all.", 0.5), "Next topic is unrelated."])
+    c = {"final_words": [0, 4], "final_start": 0.0, "final_end": 3.0}
+    J._by_sentence(c, ws, {"end_sentences": 1})
+    assert ws[c["final_words"][1]]["w"] == "right" or ws[c["final_words"][1]]["w"].endswith("after.")
+    c2 = {"final_words": [0, 9]}  # ends on the question "Why did that happen?"
+    J._by_sentence(c2, ws, {"complete": True})
+    assert ws[c2["final_words"][1]]["w"] == "all."  # the answer is included
+    J._by_sentence(c2, ws, {"end_sentences": -1, "start_sentences": 1})
+    assert ws[c2["final_words"][0]]["w"] == "Second" and ws[c2["final_words"][1]]["w"] == "happen?"
+
+
+def test_cjk_and_arabic_sentence_ends_are_recognised():
+    for end in ("这是什么。", "你好吗？", "ما هذا؟", "यह क्या है।"):
+        assert B.END.search(end), end
+    assert B.QUESTION.search("你好吗？") and B.QUESTION.search("ما هذا؟") and not B.QUESTION.search("done.")
+
+
+def test_vocab_prompt_and_chat_tokens():
+    from clipper import transcribe as T
+    chat = [{"m": "KEKW so funny"}] * 4 + [{"m": "ok lol"}]
+    assert T.chat_tokens(chat) == ["KEKW"]
+    p = T.vocab_prompt("Elden Ring boss run", "xQc", ["KEKW"])
+    assert "xQc" in p and "Elden" in p and "KEKW" in p and len(p) <= 220

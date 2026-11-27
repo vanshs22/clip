@@ -167,9 +167,27 @@ def run(j, stop_after="qc", log=print):
     return next_step(j)
 
 
-EDIT_KEYS = {"start_shift", "end_shift", "captions", "caption_scale", "zoom", "layout", "focus_x", "drop", "broll_dir", "no_broll", "music",
+EDIT_KEYS = {"caption_y", "start_sentences", "end_sentences", "complete", "start_shift", "end_shift", "captions", "caption_scale", "zoom", "layout", "focus_x", "drop", "broll_dir", "no_broll", "music",
              "music_db", "audio", "upscale", "interpolate", "zooms_clear", "zoom_add", "logo", "fade", "regions", "pct", "swap", "filler", "hook", "progress",
              "caption_edits", "caption_emoji", "caption_emphasis", "layout_proposal", "layout_approve", "layout_reject", "card"}
+
+
+def _by_sentence(c, words, ops):
+    """Chat edits in the editor's units: whole sentences. end_sentences +N adds N sentences at the end (-N removes), start_sentences -N pulls N sentences of
+    setup in at the front (+N drops N), complete=True finishes a cut-off thought and any question's answer (the same completeness rules as selection).
+    The bounds are re-packed from real word times (padding, neighbour limits); the audio check runs afterwards."""
+    from . import boundaries as B
+    sents = B.sentences(words)
+    f0, f1 = c["final_words"]
+    k0, k1 = B._sent_of(sents, f0), B._sent_of(sents, f1)
+    if ops.get("complete"):
+        out = B.refine(words, f0, f1, sents)
+        k1 = max(k1, B._sent_of(sents, out["final_words"][1]))
+    k1 = min(len(sents) - 1, max(k0, k1 + int(ops.get("end_sentences") or 0)))
+    k0 = max(0, min(k1, k0 + int(ops.get("start_sentences") or 0)))
+    a, b = sents[k0][0], sents[k1][1]
+    p = B._pack(words, a, b, a, b)
+    c["final_start"], c["final_end"], c["final_words"] = p["final_start"], p["final_end"], [a, b]
 
 
 def edit_clip(j, cid, ops):
@@ -182,6 +200,8 @@ def edit_clip(j, cid, ops):
     c = next((c for c in plan["clips"] if c["id"] == cid), None)
     if c is None:
         raise SystemExit(f"no such clip {cid}")
+    if any(ops.get(k) for k in ("end_sentences", "start_sentences", "complete")):
+        _by_sentence(c, words, ops)
     if ops.get("start_shift") or ops.get("end_shift"):
         c["focus_auto"] = None  # shots changed
         c["final_start"] = round(max(0.0, c["final_start"] + ops.get("start_shift", 0)), 3)
@@ -201,6 +221,8 @@ def edit_clip(j, cid, ops):
     for k, ck in (("caption_emoji", "emoji"), ("caption_emphasis", "emphasis")):
         if k in ops:
             c["caption"][ck] = ops[k]
+    if "caption_y" in ops:  # px: + moves the captions UP (bottom margin grows), - down; clamped so they stay on the frame
+        c["caption"]["y"] = max(-300, min(900, int(ops["caption_y"])))
     if "caption_scale" in ops:
         c["caption"]["scale"] = ops["caption_scale"]
     if "zoom" in ops:
@@ -256,10 +278,18 @@ def edit_clip(j, cid, ops):
         c["music"] = {"file": str(Path(ops["music"]).resolve()), "db": ops.get("music_db", -22.0)}
     if ops.get("drop"):
         c["dropped"] = True
+    if any(k in ops for k in ("start_shift", "end_shift", "end_sentences", "start_sentences", "complete")):
+        c["bounds_locked"] = True  # the user/critic chose these bounds: re-selection must not silently undo them
+        c["edge_flags"] = []
     ids = [i for i, w in enumerate(words) if w["s"] >= c["final_start"] - 0.05 and w["e"] <= c["final_end"] + 0.05]
     if ids:
         c["final_words"] = [ids[0], ids[-1]]
         c["issues"] = B.validate(words, c)
+    if c.get("bounds_locked") and not c.get("edge_flags") and c.get("kind") != "event" and ids:  # same audio check as selection: a cut never lands inside a word
+        try:
+            edges.snap_clip(jload(j.p("source.json"))["path"], c, words)
+        except Exception as e:
+            note_skipped("audio edge verification", str(e)[:120])
     jsave(j.p("plan.json"), plan)
     j.invalidate("render")
     return c
@@ -286,14 +316,16 @@ def _ingest(j, o):
 
 def _transcribe(j, o):
     src = jload(j.p("source.json"))
+    m = src.get("meta") or {}
+    prompt = T.vocab_prompt(m.get("title", ""), m.get("uploader") or m.get("channel") or "", T.chat_tokens(ingest.load_chat(src["chat"]) if src.get("chat") else []))
     if o["transcript"]:
         words = T.from_file(o["transcript"])
     else:
         try:
             if o.get("fast") and src["info"]["duration"] > FAST_MIN_S:  # opt-in: only transcribe the windows the cheap signals (audio, chat, motion) point at
-                words = T.transcribe_ranges(src["path"], _fast_ranges(src, o), j.p("cache", "whisper"), o["model"])
+                words = T.transcribe_ranges(src["path"], _fast_ranges(src, o), j.p("cache", "whisper"), o["model"], prompt=prompt)
             else:
-                words = T.transcribe(src["path"], src["info"]["duration"], j.p("cache", "whisper"), o["model"])
+                words = T.transcribe(src["path"], src["info"]["duration"], j.p("cache", "whisper"), o["model"], prompt=prompt)
         except ImportError:
             # degrade, do not abort: audio/visual/chat highlights still work without words (event-only clips, no captions)
             note_skipped("transcription", "faster-whisper not installed: speech-based selection and captions are off (pip install faster-whisper, or pass --transcript)")
@@ -391,6 +423,10 @@ def _select(j, o):
         for k in CARRY if old else ():
             if k in old:
                 c[k] = old[k]
+        if old and old.get("bounds_locked"):
+            for k in ("final_start", "final_end", "final_words", "text", "issues", "bounds_locked", "edge_flags"):
+                if k in old:
+                    c[k] = old[k]
     jsave(j.p("plan.json"), {"clips": clips, "judging": cost, "profile": prof})
 
 

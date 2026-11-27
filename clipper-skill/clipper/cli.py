@@ -277,11 +277,11 @@ def cmd_edit(a):
     """Structured edit ops on one clip; only that clip re-renders."""
     j = get(a)
     ops = {k: v for k, v in dict(
-        start_shift=a.start_shift, end_shift=a.end_shift, captions=a.captions, caption_scale=a.caption_scale, zoom=a.zoom, layout=a.layout,
+        start_shift=a.start_shift, end_shift=a.end_shift, captions=a.captions, caption_scale=a.caption_scale, caption_y=a.caption_y, zoom=a.zoom, layout=a.layout,
         focus_x=a.focus_x, drop=a.drop or None, broll_dir=a.broll_dir, no_broll=a.no_broll or None, music=a.music, music_db=a.music_db,
         audio=a.audio, upscale=a.upscale, interpolate=a.interpolate or None, zooms_clear=a.no_zooms or None, logo=a.logo, fade=a.fade or None,
         regions={k: getattr(a, k) for k in LAY.REGIONS if getattr(a, k)} or None, pct=a.layout_pct, swap=a.swap or None, filler=a.filler, card=a.card, hook=a.hook,
-        progress=a.progress or None).items() if v is not None}
+        progress=a.progress or None, end_sentences=a.end_sentences, start_sentences=a.start_sentences, complete=a.complete or None).items() if v is not None}
     if a.zoom_at is not None:
         ops["zoom_add"] = {"t": a.zoom_at, "dur": a.zoom_for, "amt": a.zoom_amt}
     c = J.edit_clip(j, a.clip, ops)
@@ -578,7 +578,10 @@ def main(argv=None):
     s = sp.add_parser("edit")
     s.add_argument("job"), s.add_argument("clip", type=int)
     s.add_argument("--start-shift", type=float), s.add_argument("--end-shift", type=float)
-    s.add_argument("--captions", choices=STYLE_CHOICES), s.add_argument("--caption-scale", type=float)
+    s.add_argument("--end-sentences", type=int, help="+N adds N sentences at the end (ending not finished / payoff cut), -N removes N")
+    s.add_argument("--start-sentences", type=int, help="-N pulls N earlier sentences in (needs setup), +N drops N from the front")
+    s.add_argument("--complete", action="store_true", help="finish a cut-off thought and any question's answer at the end")
+    s.add_argument("--captions", choices=STYLE_CHOICES), s.add_argument("--caption-scale", type=float), s.add_argument("--caption-y", type=int, help="move captions up (+) or down (-) by N px of 1920 (they hide a face / sit under the platform UI)")
     s.add_argument("--zoom", type=float, help="1.0 = none"), s.add_argument("--layout", choices=LAYOUT_CHOICES, help="; ".join(f"{k}: {v[2]}" for k, v in LAY.LAYOUTS.items()))
     s.add_argument("--focus-x", type=float), s.add_argument("--drop", action="store_true")
     s.add_argument("--zoom-at", type=float, help="punch-in at clip-relative seconds (use on a named punchline)")

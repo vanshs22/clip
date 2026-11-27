@@ -1,16 +1,46 @@
 """Local transcription: faster-whisper, word timestamps, VAD, overlapping chunks, each chunk cached."""
-import shutil
+import os, re, shutil
 from pathlib import Path
 from .util import ffmpeg, run, jload, jsave
 
 CHUNK, OVERLAP = 1200, 20  # 20-minute chunks, 20 s overlap
+VAD = {"speech_pad_ms": 400, "min_silence_duration_ms": 600}  # the default pad (400) is kept explicit: a tighter VAD eats word onsets, and a cut starts at an onset
+
+
+def _gpu():
+    """CLIPPER_DEVICE=cpu|cuda overrides detection (Kaggle/Colab GPUs report through nvidia-smi too)."""
+    d = os.environ.get("CLIPPER_DEVICE", "").lower()
+    return d == "cuda" if d in ("cpu", "cuda") else bool(shutil.which("nvidia-smi"))
+
+
+def vocab_prompt(title="", channel="", tokens=(), limit=220):
+    """Priming text for Whisper (initial_prompt): channel, title and the audience's own words (emotes, game terms, names) so they are spelled right.
+    Plain words only; Whisper treats this as the previous sentence, so no instructions."""
+    seen, out = set(), []
+    for t in [channel, *re.split(r"[\W_]+", title or ""), *tokens]:
+        t = (t or "").strip()
+        if len(t) >= 3 and t.lower() not in seen and not t.isdigit():
+            seen.add(t.lower())
+            out.append(t)
+    txt = ", ".join(out)
+    return txt[:limit].rsplit(",", 1)[0] if len(txt) > limit else txt
+
+
+def chat_tokens(chat, top=12):
+    """Most frequent distinctive chat tokens (emotes like KEKW, names): capitalised or mixed-case words, not stop-words."""
+    cnt = {}
+    for c in chat or []:
+        for w in re.findall(r"[A-Za-z][A-Za-z0-9]{2,}", str(c.get("m", ""))):
+            if any(ch.isupper() for ch in w[1:]) or w.isupper():
+                cnt[w] = cnt.get(w, 0) + 1
+    return [w for w, n in sorted(cnt.items(), key=lambda x: -x[1])[:top] if n >= 3]
 
 
 def _model(profile):
     """-> (model, batched pipeline or None). Batched inference (faster-whisper >= 1.1) decodes many speech segments at once and is several times faster than the
     sequential decoder on the same weights; it falls back to the plain model if the installed version has no pipeline."""
     from faster_whisper import WhisperModel
-    gpu = bool(shutil.which("nvidia-smi"))
+    gpu = _gpu()
     name = {"light": "small", "balanced": "large-v3-turbo" if gpu else "small", "quality": "large-v3-turbo"}.get(profile, profile)
     m = WhisperModel(name, device="cuda" if gpu else "cpu", compute_type="float16" if gpu else "int8")
     try:
@@ -20,20 +50,21 @@ def _model(profile):
         return m, None
 
 
-def _chunk(mp, src, a, length, wav, language):
+def _chunk(mp, src, a, length, wav, language, prompt=""):
     """Transcribe src[a, a+length) -> (words with ABSOLUTE times, detected language)."""
     model, pipe = mp if isinstance(mp, tuple) else (mp, None)
     run([ffmpeg(), "-y", "-hide_banner", "-ss", str(a), "-t", str(length), "-i", src, "-vn", "-ac", "1", "-ar", "16000", wav])
+    kw = {"initial_prompt": prompt} if prompt else {}
     if pipe is not None:
-        segs, info = pipe.transcribe(str(wav), word_timestamps=True, language=language, batch_size=16 if shutil.which("nvidia-smi") else 8)
+        segs, info = pipe.transcribe(str(wav), word_timestamps=True, language=language, batch_size=16 if _gpu() else 8, vad_parameters=VAD, **kw)
     else:
-        segs, info = model.transcribe(str(wav), word_timestamps=True, vad_filter=True, language=language)
+        segs, info = model.transcribe(str(wav), word_timestamps=True, vad_filter=True, vad_parameters=VAD, language=language, **kw)
     part = [{"w": w.word.strip(), "s": round(float(a + w.start), 3), "e": round(float(a + w.end), 3), "p": round(float(w.probability), 3)} for s in segs for w in (s.words or []) if w.word.strip()]
     Path(wav).unlink(missing_ok=True)
     return part, (info.language if getattr(info, "language_probability", 0) >= 0.7 else None)
 
 
-def transcribe(src, duration, cache_dir, profile="balanced", language=None):
+def transcribe(src, duration, cache_dir, profile="balanced", language=None, prompt=""):
     """Return [{"w","s","e","p"}...]. A crash resumes at the first uncached chunk. The language detected on the first confident chunk is reused for the rest
     (saves a detection pass per chunk and stops a music-only chunk flipping the language)."""
     cache_dir, mp, words = Path(cache_dir), None, []
@@ -44,7 +75,7 @@ def transcribe(src, duration, cache_dir, profile="balanced", language=None):
         part = jload(f)
         if part is None:
             mp = mp or _model(profile)
-            part, lang = _chunk(mp, src, a, CHUNK + OVERLAP, cache_dir / "tmp.wav", language)
+            part, lang = _chunk(mp, src, a, CHUNK + OVERLAP, cache_dir / "tmp.wav", language, prompt)
             language = language or lang
             jsave(f, part)
         lo = a + (OVERLAP / 2 if k else 0)
@@ -53,7 +84,7 @@ def transcribe(src, duration, cache_dir, profile="balanced", language=None):
     return words
 
 
-def transcribe_ranges(src, ranges, cache_dir, profile="balanced", language=None):
+def transcribe_ranges(src, ranges, cache_dir, profile="balanced", language=None, prompt=""):
     """Fast mode: transcribe only [(start, end)] windows (picked from cheap signals). Cached per window; overlapping windows must be merged by the caller."""
     cache_dir, mp, words = Path(cache_dir), None, []
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -62,7 +93,7 @@ def transcribe_ranges(src, ranges, cache_dir, profile="balanced", language=None)
         part = jload(f)
         if part is None:
             mp = mp or _model(profile)
-            part, lang = _chunk(mp, src, a, b - a, cache_dir / "tmp.wav", language)
+            part, lang = _chunk(mp, src, a, b - a, cache_dir / "tmp.wav", language, prompt)
             language = language or lang
             jsave(f, part)
         words += part

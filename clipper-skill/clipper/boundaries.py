@@ -5,8 +5,8 @@ words: [{"w": str, "s": float, "e": float}, ...]  (word-level timestamps from th
 """
 import re
 
-END = re.compile(r"[.?!…][\"')\]]*$")
-QUESTION = re.compile(r"\?[\"')\]]*$")
+END = re.compile(r"[.?!…。？！؟।‼⁇][\"')\]」』”’]*$")  # Latin, CJK, Arabic, Devanagari terminators
+QUESTION = re.compile(r"[?？؟⁇][\"')\]」』”’]*$")
 # a sentence starting with these leans on the previous one -> pull the setup in
 DEPENDENT = {"and", "but", "so", "because", "then", "which", "that", "it", "he", "she", "they", "this",
              "those", "these", "also", "or", "cause", "and,", "yet", "however",

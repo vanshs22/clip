@@ -39,6 +39,21 @@ Default is automatic (`fill` follows the subject, `fit` for wide scenes). For an
 3. Structured edits (only that clip re-renders): `clipper edit JOB 3 --start-shift -2 | --end-shift 1.5 | --captions karaoke | --zoom-at 12.5 | --layout fit | --drop`, then `clipper continue JOB`.
 4. Tell the user where the files are and what was NOT done: skipped features, unviewed frames, warnings (`low_res_source`, `frozen_picture`), chat that could not be read.
 
+## 5b. The user edits by chat
+The user can ask for changes in plain words at any time. Map the request to ONE `clipper edit JOB N ...` (only clip N re-renders), run `clipper continue JOB`, look at the first and last second of the new file, and say what changed. Bounds the user changed are locked: re-judging does not undo them.
+| the user says | run |
+|---|---|
+| "the ending is not finished" / "cut off before the answer" | `--complete` (finishes the thought and a question's answer); still short: `--end-sentences 1` |
+| "add more at the end" / "end later" | `--end-sentences 1` (or `--end-shift 2` for seconds) |
+| "needs context" / "starts too abruptly" | `--start-sentences -1` |
+| "too long" / "drop the tail" / "start later" | `--end-sentences -1` / `--start-sentences 1` |
+| "different caption style" / "bigger captions" | `--captions NAME` (`clipper styles`) / `--caption-scale 1.2` |
+| "captions hide the face" / "move captions" | `--caption-y 200` (up) or `-150` (down) |
+| "fix the word / name" / "highlight X" / "add an emoji" | `clipper captions JOB N --set edits.json` |
+| "add a headline" / "progress bar" / "zoom on the punchline" | `--hook "TEXT"` / `--progress` / `--zoom-at 12.5` |
+| "drop this clip" | `--drop` |
+Layouts still need the user's yes (section 4). Never apply a change the user did not ask for; if a request is ambiguous (which clip? how much?), ask one short question.
+
 ## 6. Rules
 - Completeness beats length: clips start on a complete thought and end after the payoff; throat-clearing ("Okay. Yeah.") is trimmed from the front.
 - Camera work is motivated: crops change at scene cuts or when the speaker changes; at most one automatic zoom. Speaker following runs only when its reliability gate passes.
