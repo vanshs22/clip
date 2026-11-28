@@ -20,6 +20,8 @@ ENC_ARGS = {
 }
 
 
+RENDER_REV = 2  # bump when caption/filter output changes: the cache key is built from inputs only, so a code fix alone left stale renders in place
+
 def _test_encode(enc):
     """A real 0.2 s test encode: an encoder that is merely listed (no GPU, wrong driver) fails here, not mid-render."""
     r = run([ffmpeg(), "-hide_banner", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=256x256:r=25:d=0.2", "-pix_fmt", "yuv420p",
@@ -313,8 +315,8 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
         sty = "none"
     sfile = opts.get("style_file")
     spec = {k: clip.get(k) for k in ("final_start", "final_end", "layout", "zoom", "zooms", "focus_x", "id", "broll", "music", "audio", "upscale", "interpolate",
-                                     "regions", "pct", "swap", "filler", "headline", "progress", "card", "sfx", "tight_key")}
-    spec.update(style=sty, cap=cap, emoji_v=1, style_file=sha256_file(sfile) if sfile and Path(sfile).is_file() else None, draft=draft,
+                                     "regions", "pct", "swap", "filler", "headline", "headline_full", "progress", "card", "sfx", "tight_key")}
+    spec.update(style=sty, cap=cap, emoji_v=1, render_rev=RENDER_REV, style_file=sha256_file(sfile) if sfile and Path(sfile).is_file() else None, draft=draft,
                 src=opts.get("src_fp"), logo=opts.get("logo"), fade=opts.get("fade"), platform=opts.get("platform"), cap_v=2, quality=opts.get("quality"), intro=opts.get("intro"), outro=opts.get("outro"),
                 reliable_spk=bool((spk or {}).get("reliable")))
     out = out_dir / f"clip_{clip['id']:02d}{'_draft' if draft else ''}_{digest(spec)}.mp4"
@@ -344,7 +346,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
     if (sty != "none" and cw) or hook or clip.get("progress") or card:
         cw = cw if sty != "none" else []
         st = captions.style(sty if sty != "none" else "bold_pop", sfile)
-        txt = captions.build(cw, s, st, cap.get("scale", 1.0), y_offset=int(cap.get("y", 0)), safe=(platforms.get(opts.get("platform"))["safe"]), speaker_at=_speaker_lookup(spk), hook=hook, hook_y=(540 if layout in ("small_facecam", "circle_facecam", "dual_facecam") else None), progress=dur if clip.get("progress") else None, cap=cap, card=card)
+        txt = captions.build(cw, s, st, cap.get("scale", 1.0), y_offset=int(cap.get("y", 0)), safe=(platforms.get(opts.get("platform"))["safe"]), speaker_at=_speaker_lookup(spk), hook=hook, hook_dur=(dur if clip.get("headline_full") else 3.0), hook_y=(540 if layout in ("small_facecam", "circle_facecam", "dual_facecam") else None), progress=dur if clip.get("progress") else None, cap=cap, card=card)
         if sty != "none":
             emo = [dict(x, y=captions.emoji_y(st, cap.get("scale", 1.0))) for x in captions.emoji_events(cw, s, st, cap, dur)]
         (out_dir / f"clip_{clip['id']:02d}.ass").write_text(txt, encoding="utf-8")

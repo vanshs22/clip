@@ -315,7 +315,7 @@ def card_lines(text, height):
     return lines, 40
 
 
-def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=None, speaker_at=None, hook=None, progress=None, cap=None, card=None, safe=None, hook_y=None):
+def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=None, speaker_at=None, hook=None, progress=None, cap=None, card=None, safe=None, hook_y=None, hook_dur=3.0):
     """words: only the clip's words (absolute times; "i" = transcript index if known). start: clip start in source time. speaker_at(t) -> speaker index or None.
     hook: headline text shown in a box at the top for the first 3 s. progress: clip duration in s -> a thin bar along the bottom that fills over the clip.
     cap: the clip's caption dict (emphasis/emoji flags and the model's edits)."""
@@ -379,7 +379,7 @@ def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=Non
     if hook:
         hl, hs = hook_lines(hook)
         fn = "\\b1\\fnNoto Sans Devanagari" if re.search(r"[\u0900-\u097F]", str(hook)) else ""  # Anton has no Devanagari: its fallback mis-orders the vowel signs
-        lines.append(f"Dialogue: 2,{_t(0)},{_t(3)},Hook,,0,0,{int(hook_y or 0)},,{{\\fad(120,200)}}{{\\fs{hs}{fn}}}" + "\\N".join(hl))
+        lines.append(f"Dialogue: 2,{_t(0)},{_t(hook_dur)},Hook,,0,0,{int(hook_y or 0)},,{{\\fad(120,200)}}{{\\fs{hs}{fn}}}" + "\\N".join(hl))
     if progress:
         lines.append(f"Dialogue: 2,{_t(0)},{_t(progress)},Default,,0,0,0,,{{\\an7\\pos(0,{H - 22})\\1c&H00FFFFFF&\\bord0\\shad0\\fscx0\\t(0,{int(progress * 1000)},\\fscx100)\\p1}}m 0 0 l {W} 0 {W} 14 0 14")
     return "\n".join(lines) + "\n"

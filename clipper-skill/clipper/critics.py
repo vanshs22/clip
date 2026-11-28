@@ -10,8 +10,8 @@ from .util import ffmpeg, hms, jload, jsave, median, run
 
 WEIGHT = {"emotion": .51, "story": .23, "rhythm": .10, "eye_trace": .07, "plane": .05, "space": .04, "craft": .05}
 CRITIC = {"cut": "rhythm", "pace": "rhythm", "story": "story", "captions": "eye_trace", "framing": "space",
-          "frames": "plane", "audio": "craft", "vision": "emotion"}
-AUTO = ["cut", "story", "pace", "captions", "framing", "frames", "audio"]
+          "frames": "plane", "audio": "craft", "vision": "emotion", "opening": "rhythm"}
+AUTO = ["cut", "story", "opening", "pace", "captions", "framing", "frames", "audio"]
 FILLER = re.compile(r"^(um+|uh+|er+|so yeah|okay so|ok so|anyway|like|you know|i mean|well)\b", re.I)
 PENALTY = {"blocker": 25, "major": 10, "minor": 2}
 MAX_ROUNDS = 3
@@ -309,7 +309,32 @@ def audio(x, R_):
                    "Distortion is audible on phone speakers.", target="audio")
 
 
-CRITICS = {"cut": cut, "story": story, "pace": pace, "captions": captions_, "framing": framing, "frames": frames, "audio": audio}
+def opening_findings(c, words, cuts, long_s=45.0):
+    """The first 3 s decide whether a viewer stays. -> [(severity, code, problem, evidence, fix, edit)] for one clip.
+    Reference: 13 working GTA Shorts (8-31 s, picture and words moving at 0.0 s, a headline from frame 1)."""
+    out, s, d = [], c["final_start"], c["final_end"] - c["final_start"]
+    first = next((w for w in words if w["s"] >= s - 0.01), None)
+    if first is not None and first["s"] - s > 1.2 and c.get("kind") != "event":
+        out.append(("major", "slow_open", f"First word comes {first['s'] - s:.1f}s into the clip", f"clip start {s:.1f}s, first word {first['s']:.1f}s",
+                    "start just before the first word", {"start_shift": round(first["s"] - 0.3 - s, 2)}))
+    if not (c.get("headline") in (True, "auto") and (c.get("hook_text") or c.get("title")) or (c.get("headline") not in (None, True, "auto", False, ""))):
+        out.append(("minor", "no_headline", "No headline on the opening", "headline not set", "add a one-line headline (edit --hook)", None))
+    if not any(s <= t <= s + 3.0 for t in cuts) and not any(z.get("t", 99) <= 3.0 for z in c.get("zooms") or []):
+        out.append(("minor", "static_open", "No cut or zoom in the first 3 s", "0 visual changes in 0-3 s", "add a punch-in near 1.5 s (edit --zoom-at 1.5)", None))
+    if d > long_s:
+        out.append(("minor", "long_for_format", f"{d:.0f}s: the reference Shorts run 8-31 s", f"duration {d:.1f}s", "cut to the one beat that pays off", None))
+    return out
+
+
+def opening(x, R_):
+    for k in ("first word within 1.2 s", "headline on the opening", "visual change in 0-3 s", "length for the format"):
+        R_.check(k)
+    for c in x.clips:
+        for sev, code, prob, ev, fix, ed in opening_findings(c, x.words, x.cuts):
+            R_.add(c, sev, code, prob, ev, "motion, words and a headline in the first 3 s", fix, "A viewer decides in the first seconds.", t=0, edit=ed)
+
+
+CRITICS = {"opening": opening, "cut": cut, "story": story, "pace": pace, "captions": captions_, "framing": framing, "frames": frames, "audio": audio}
 
 
 # ---- running, reporting, fixing ----------------------------------------------------------------------------------

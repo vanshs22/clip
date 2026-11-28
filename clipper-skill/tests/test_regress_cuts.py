@@ -788,3 +788,18 @@ def test_subtitle_filters_use_complex_shaping():
         src = (pathlib.Path(__file__).resolve().parents[1] / "clipper" / f).read_text()
         assert "subtitles=" not in src.replace("'subtitles'", ""), f
         assert "shaping=complex" in src, f
+
+
+def test_opening_critic_flags_slow_open_missing_headline_static_open_and_length():
+    from clipper import critics
+    c = {"final_start": 10.0, "final_end": 70.0, "id": 1, "zooms": []}
+    codes = {f[1] for f in critics.opening_findings(c, [{"w": "so", "s": 12.0, "e": 12.3}], cuts=[])}
+    assert {"slow_open", "no_headline", "static_open", "long_for_format"} <= codes
+    good = {"final_start": 10.0, "final_end": 30.0, "id": 1, "headline": "auto", "hook_text": "X", "zooms": [{"t": 1.5}]}
+    assert critics.opening_findings(good, [{"w": "now", "s": 10.1, "e": 10.4}], cuts=[]) == []
+
+
+def test_headline_can_stay_for_the_whole_clip():
+    from clipper import captions
+    ass = captions.build([], 0.0, captions.style("bold_pop", None), hook="X", hook_dur=20.0)
+    assert "0:00:20.00,Hook" in ass
