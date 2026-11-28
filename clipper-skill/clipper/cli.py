@@ -311,7 +311,7 @@ def cmd_edit(a):
         focus_x=a.focus_x, drop=a.drop or None, broll_dir=a.broll_dir, no_broll=a.no_broll or None, music=a.music, music_db=a.music_db,
         audio=a.audio, upscale=a.upscale, interpolate=a.interpolate or None, zooms_clear=a.no_zooms or None, logo=a.logo, fade=a.fade or None,
         regions={k: getattr(a, k) for k in LAY.REGIONS if getattr(a, k)} or None, pct=a.layout_pct, swap=a.swap or None, filler=a.filler, card=a.card, hook=a.hook,
-        progress=a.progress or None, end_sentences=a.end_sentences, sfx=a.sfx, tighten=a.tighten, headline_full=a.headline_full, captions_trust=a.captions_trust, start_sentences=a.start_sentences, complete=a.complete or None).items() if v is not None}
+        progress=a.progress or None, end_sentences=a.end_sentences, sfx=a.sfx, tighten=a.tighten, headline_full=a.headline_full, cold_open=a.cold_open, captions_trust=a.captions_trust, start_sentences=a.start_sentences, complete=a.complete or None).items() if v is not None}
     if a.zoom_at is not None:
         ops["zoom_add"] = {"t": a.zoom_at, "dur": a.zoom_for, "amt": a.zoom_amt}
     c = J.edit_clip(j, a.clip, ops)
@@ -386,6 +386,18 @@ def cmd_check(a):
     j = get(a)
     rec = flow.check(j)
     print(json.dumps({"passed": rec["passed"], "vision": rec["vision"], "next": rec["next"], "clips": [{k: c[k] for k in ("clip", "gate", "composite", "blockers", "not_assessed")} for c in rec["clips"]]}, indent=1))
+
+
+def cmd_attention(a):
+    """Viewer-attention review of the rendered clips: motion/event curve, scroll-away stalls, dead first second, plus a dense frame strip to LOOK at."""
+    from . import critics
+    j = get(a)
+    rep = critics.run_critics(j, ["attention"])["attention"]
+    for cid, r in rep["clips"].items():
+        if a.clip and int(cid) != a.clip:
+            continue
+        print(json.dumps({"clip": int(cid), "verdict": r["verdict"], "strip": str(j.p("review", "attention", f"clip_{int(cid):02d}.png")),
+                          "findings": [{k: f[k] for k in ("severity", "code", "timestamp_sec", "problem", "fix")} for f in r["findings"]]}, ensure_ascii=False, indent=1))
 
 
 def cmd_design(a):
@@ -825,7 +837,7 @@ def main(argv=None):
     s = sp.add_parser("edit")
     s.add_argument("job"), s.add_argument("clip", type=int)
     s.add_argument("--start-shift", type=float), s.add_argument("--end-shift", type=float)
-    s.add_argument("--captions-trust", choices=["on", "off"], help="vouch for a clip whose transcript was flagged unreliable: automatic captions go back on"), s.add_argument("--tighten", choices=["on", "off"], help="jump-cut pauses longer than 0.8 s inside the clip (default off; look at the result)"), s.add_argument("--headline-full", choices=["on", "off"], help="keep the headline on screen for the whole clip instead of the first 3 s"), s.add_argument("--sfx", choices=["on", "off"], help="a synthesised pop at the headline and a whoosh before each punch-in (default off)"), s.add_argument("--end-sentences", type=int, help="+N adds N sentences at the end (ending not finished / payoff cut), -N removes N")
+    s.add_argument("--captions-trust", choices=["on", "off"], help="vouch for a clip whose transcript was flagged unreliable: automatic captions go back on"), s.add_argument("--tighten", choices=["on", "off"], help="jump-cut pauses longer than 0.8 s inside the clip (default off; look at the result)"), s.add_argument("--headline-full", choices=["on", "off"], help="keep the headline on screen for the whole clip instead of the first 3 s"), s.add_argument("--cold-open", choices=["on", "off", "auto"], help="show the payoff beat first (1.2-3 s, with a riser and a hit at the flip), then rewind to the start"), s.add_argument("--sfx", choices=["on", "off"], help="a synthesised pop at the headline and a whoosh before each punch-in (default off)"), s.add_argument("--end-sentences", type=int, help="+N adds N sentences at the end (ending not finished / payoff cut), -N removes N")
     s.add_argument("--start-sentences", type=int, help="-N pulls N earlier sentences in (needs setup), +N drops N from the front")
     s.add_argument("--complete", action="store_true", help="finish a cut-off thought and any question's answer at the end")
     s.add_argument("--captions", choices=STYLE_CHOICES), s.add_argument("--caption-scale", type=float), s.add_argument("--caption-y", type=int, help="move captions up (+) or down (-) by N px of 1920 (they hide a face / sit under the platform UI)")
@@ -853,6 +865,8 @@ def main(argv=None):
     s.set_defaults(f=cmd_approve)
     s = sp.add_parser("check", help="the model's own review (render, critics, fixes, scorecards) that must pass before the user is asked to approve design/final")
     s.add_argument("job"), s.set_defaults(f=cmd_check)
+    s = sp.add_parser("attention", help="short-attention viewer review of the rendered clips: stalls, dead first second, frame strip to look at")
+    s.add_argument("job"), s.add_argument("clip", type=int, nargs="?"), s.set_defaults(f=cmd_attention)
     s = sp.add_parser("design", help="place zooms, pushes, jump cuts, sfx and music per clip (with reasons); --set FILE to rewrite one clip's design")
     s.add_argument("job"), s.add_argument("clip", type=int, nargs="?"), s.add_argument("--set", metavar="FILE"), s.add_argument("--no-music", action="store_true"), s.add_argument("--music-file"), s.add_argument("--music-title", help="use this library track (title as in `clipper music list`) instead of the top pick")
     s.set_defaults(f=cmd_design)

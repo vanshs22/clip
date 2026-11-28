@@ -10,8 +10,8 @@ from .util import ffmpeg, hms, jload, jsave, median, run
 
 WEIGHT = {"emotion": .51, "story": .23, "rhythm": .10, "eye_trace": .07, "plane": .05, "space": .04, "craft": .05}
 CRITIC = {"cut": "rhythm", "pace": "rhythm", "story": "story", "captions": "eye_trace", "framing": "space",
-          "frames": "plane", "audio": "craft", "vision": "emotion", "opening": "rhythm"}
-AUTO = ["cut", "story", "opening", "pace", "captions", "framing", "frames", "audio"]
+          "frames": "plane", "audio": "craft", "vision": "emotion", "opening": "rhythm", "attention": "rhythm"}
+AUTO = ["cut", "story", "opening", "attention", "pace", "captions", "framing", "frames", "audio"]
 FILLER = re.compile(r"^(um+|uh+|er+|so yeah|okay so|ok so|anyway|like|you know|i mean|well)\b", re.I)
 PENALTY = {"blocker": 25, "major": 10, "minor": 2}
 MAX_ROUNDS = 3
@@ -334,7 +334,28 @@ def opening(x, R_):
             R_.add(c, sev, code, prob, ev, "motion, words and a headline in the first 3 s", fix, "A viewer decides in the first seconds.", t=0, edit=ed)
 
 
-CRITICS = {"opening": opening, "cut": cut, "story": story, "pace": pace, "captions": captions_, "framing": framing, "frames": frames, "audio": audio}
+def attention(x, R_):
+    """Measured viewer-attention proxy on the rendered file (clipper/attention.py): dead first second, 3 s stalls, caption floods, audio holes.
+    Writes review/attention/clip_N.png (dense frame strip) for the model to LOOK at."""
+    from . import attention as AT, extras
+    for k in ("first second alive", "no 3 s stall", "caption rate", "audio holes"):
+        R_.check(k)
+    for c in x.clips:
+        f = x.file(c)
+        if not f or not Path(f).is_file():
+            continue
+        dur = c["final_end"] - c["final_start"] - float(c.get("tightened_s") or 0)
+        hook = (c.get("hook_text") or c.get("title")) if c.get("headline") in (True, "auto") else c.get("headline")
+        sfx = extras.sfx_events(c, hook) if c.get("sfx") else []
+        res = AT.review(f, dur, x.cw(c), c["final_start"], c.get("zooms") or [], sfx, c.get("cues") or [], (dur if c.get("headline_full") else 3.0) if hook else 0.0,
+                        x.j.p("review", "attention", f"clip_{c['id']:02d}.png"))
+        c["attention"] = res["stats"]
+        for sev, code, t, prob, fix in res["findings"]:
+            R_.add(c, sev, code, prob, f"attention review, t={t:.0f}s, stats {res['stats']}", "something to see or read every 3 s, alive from the first second", fix,
+                   "A short-attention viewer leaves the moment nothing changes.", t=t)
+
+
+CRITICS = {"attention": attention, "opening": opening, "cut": cut, "story": story, "pace": pace, "captions": captions_, "framing": framing, "frames": frames, "audio": audio}
 
 
 # ---- running, reporting, fixing ----------------------------------------------------------------------------------

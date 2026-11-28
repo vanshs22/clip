@@ -169,7 +169,7 @@ def run(j, stop_after="qc", log=print):
 
 EDIT_KEYS = {"captions_trust", "music_entry", "design", "tighten", "sfx", "caption_y", "start_sentences", "end_sentences", "complete", "start_shift", "end_shift", "captions", "caption_scale", "zoom", "layout", "focus_x", "drop", "broll_dir", "no_broll", "music",
              "music_db", "audio", "upscale", "interpolate", "zooms_clear", "zoom_add", "logo", "fade", "regions", "pct", "swap", "filler", "hook", "progress",
-             "caption_edits", "caption_emoji", "caption_emphasis", "layout_proposal", "headline_full", "layout_approve", "layout_reject", "card"}
+             "caption_edits", "caption_emoji", "caption_emphasis", "layout_proposal", "headline_full", "cold_open", "layout_approve", "layout_reject", "card"}
 
 
 def _music_from(m):
@@ -358,6 +358,15 @@ def edit_clip(j, cid, ops):
     for k in ("layout", "focus_x", "audio", "upscale", "interpolate", "logo", "fade", "pct", "swap", "progress", "card"):
         if k in ops:
             c[k] = ops[k]
+    if "cold_open" in ops:  # show the payoff beat first, then rewind (a PROPOSAL the user sees in the draft); "off" removes it
+        from . import design as D
+        if ops["cold_open"] in ("on", "auto"):
+            r = D.cold_open_range(c, words)
+            if r is None:
+                raise SystemExit("cold open: this clip has no peak far enough from its start (it already opens on the payoff), nothing to flip")
+            c["cold_open"] = r
+        else:
+            c.pop("cold_open", None)
     if "headline_full" in ops:  # keep the headline box on screen for the whole clip (working Shorts do), not only the first 3 s
         c["headline_full"] = ops["headline_full"] == "on"
     if "hook" in ops:  # the headline box text ("auto" = the judge's hook_text, else the title). NOT c["hook"]: that is the local hook SCORE the critics read
@@ -557,7 +566,7 @@ def auto_zoom(c, layout):
     return [{"t": round(t, 2), "dur": 2.0, "amt": 1.12}] if ok else []
 
 
-CARRY = ("captions_trust", "caption", "layout", "regions", "pct", "swap", "filler", "layout_proposal", "headline", "headline_full", "card", "progress", "zoom", "focus_x", "dropped", "broll", "music", "audio", "interpolate", "logo", "fade")
+CARRY = ("captions_trust", "caption", "layout", "regions", "pct", "swap", "filler", "layout_proposal", "headline", "headline_full", "cold_open", "card", "progress", "zoom", "focus_x", "dropped", "broll", "music", "audio", "interpolate", "logo", "fade")
 
 
 def _select(j, o):

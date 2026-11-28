@@ -296,14 +296,52 @@ def _tightened(src, clip, out_dir, words, cuts):
     return str(tmp), c2, w2, [round(fn(c), 3) for c in cuts if s < c < e and not any(g0 <= c <= g1 for g0, g1 in rem)]
 
 
+def _cold_opened(src, clip, out_dir, words, cuts):
+    """Prepend the payoff beat clip['cold_open'] = {a, b} (source seconds on THIS clip's clock) to the clip in an intermediate file: teaser, then the whole clip from
+    its start. -> (path, clip', words', cuts') on the new clock (flip at clip'['cold_flip']), or None. Words, zooms and cues are shifted; the teaser's words are repeated."""
+    co = clip.get("cold_open") or {}
+    a, b, s, e = co.get("a"), co.get("b"), clip["final_start"], clip["final_end"]
+    if a is None or b is None or not (s <= a < b <= e):
+        return None
+    T = b - a
+    tmp = Path(out_dir) / f"_cold_{clip['id']:02d}_{digest([src, s, e, a, b])}.mkv"
+    if not tmp.exists():
+        for old in Path(out_dir).glob(f"_cold_{clip['id']:02d}_*.mkv"):
+            old.unlink()
+        has_a = probe(src)["audio"]
+        ra, rb, rd = a - s, b - s, e - s   # the input is opened at s, so trims are relative to it
+        fc = (f"[0:v]trim={ra:.3f}:{rb:.3f},setpts=PTS-STARTPTS[v0];[0:v]trim=0:{rd:.3f},setpts=PTS-STARTPTS[v1];" +
+              (f"[0:a]atrim={ra:.3f}:{rb:.3f},asetpts=PTS-STARTPTS,afade=t=out:st={max(0, T - 0.04):.3f}:d=0.04[a0];[0:a]atrim=0:{rd:.3f},asetpts=PTS-STARTPTS[a1];"
+               "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]" if has_a else "[v0][v1]concat=n=2:v=1:a=0[v]"))
+        r = run([ffmpeg(), "-hide_banner", "-y", "-v", "error", "-ss", f"{s:.3f}", "-t", f"{rd:.3f}", "-i", os.path.abspath(src), "-filter_complex", fc, "-map", "[v]"] +
+                (["-map", "[a]"] if has_a else []) + ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "14"] + (["-c:a", "aac", "-b:a", "256k"] if has_a else []) + [str(tmp)], timeout=1800)
+        if r.returncode:
+            tmp.unlink(missing_ok=True)
+            note_skipped("cold_open", "ffmpeg could not build the cold-open intermediate; rendered without it")
+            return None
+    inw = [w for w in words if s - 0.01 <= w["s"] < e - 0.05]
+    w2 = [{**w, "s": round(w["s"] - a, 3), "e": round(w["e"] - a, 3)} for w in inw if a - 0.01 <= w["s"] < b - 0.02] + \
+         [{**w, "s": round(w["s"] - s + T, 3), "e": round(w["e"] - s + T, 3)} for w in inw]
+    z2 = [{**z, "t": round(z["t"] + T, 2)} for z in clip.get("zooms") or []] + [{"t": 0.0, "kind": "zoom", "amt": 1.08, "dur": 1.6, "ramp": 0.15}]
+    cu = [{**c, "s": c["s"] - s + T, "e": c["e"] - s + T} for c in clip.get("cues") or []]
+    c2 = {**clip, "cold_open": None, "cold_flip": round(T, 3), "final_start": 0.0, "final_end": round(T + e - s, 3), "zooms": sorted(z2, key=lambda z: z["t"]),
+          "cues": cu, "focus_auto": None, "tightened_s": clip.get("tightened_s")}
+    return str(tmp), c2, w2, [round(c - s + T, 3) for c in cuts if s < c < e]
+
+
 def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=(), spk=None, opts=None):
     """clip: plan entry. cuts: absolute scene-cut times. opts: job-level render options (default caption style, style file, logo, fade, quality, src_fp).
     Returns the output path. The cache key covers the clip spec, the SOURCE fingerprint and every resolved option."""
     opts = opts or {}
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    if clip.get("tighten") and not draft and probe(src)["audio"]:  # opt-in jump cuts: render from an intermediate without the long pauses, times remapped
+    if clip.get("tighten") and probe(src)["audio"]:  # opt-in jump cuts: render from an intermediate without the long pauses, times remapped
         t = _tightened(src, clip, out_dir, words, cuts)
+        if t:
+            tsrc, clip2, words2, cuts2 = t
+            return render_clip(tsrc, clip2, out_dir, words2, probe(tsrc), draft, force, cuts=cuts2, spk=None, opts=opts)
+    if clip.get("cold_open"):  # payoff first, then rewind: after the jump cuts, on the same (shorter) clock
+        t = _cold_opened(src, clip, out_dir, words, cuts)
         if t:
             tsrc, clip2, words2, cuts2 = t
             return render_clip(tsrc, clip2, out_dir, words2, probe(tsrc), draft, force, cuts=cuts2, spk=None, opts=opts)
@@ -315,7 +353,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
         sty = "none"
     sfile = opts.get("style_file")
     spec = {k: clip.get(k) for k in ("final_start", "final_end", "layout", "zoom", "zooms", "focus_x", "id", "broll", "music", "audio", "upscale", "interpolate",
-                                     "regions", "pct", "swap", "filler", "headline", "headline_full", "progress", "card", "sfx", "tight_key")}
+                                     "regions", "pct", "swap", "filler", "headline", "headline_full", "cold_open", "cold_flip", "progress", "card", "sfx", "tight_key")}
     spec.update(style=sty, cap=cap, emoji_v=1, render_rev=RENDER_REV, style_file=sha256_file(sfile) if sfile and Path(sfile).is_file() else None, draft=draft,
                 src=opts.get("src_fp"), logo=opts.get("logo"), fade=opts.get("fade"), platform=opts.get("platform"), cap_v=2, quality=opts.get("quality"), intro=opts.get("intro"), outro=opts.get("outro"),
                 reliable_spk=bool((spk or {}).get("reliable")))
@@ -416,7 +454,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
             w = extras.sfx_wav(kind, out_dir)
             if w and t < dur - 0.3:
                 extra += ["-i", w]
-                sfx.append((base + len(sfx), t, -16 if kind == "whoosh" else -14))
+                sfx.append((base + len(sfx), t, extras.sfx_db(kind)))
     af = afilter(info["audio"], clip.get("audio") == "clean", first_emoji + len(emo) if mus else None, (mus or {}).get("db", -22), dur, sfx)
 
     def go(codec):

@@ -828,3 +828,67 @@ def test_chat_style_alternates_sides_by_speaker():
     ws = [{"w": "hi", "s": 0.0, "e": 0.3, "p": 1}, {"w": "there", "s": 3.0, "e": 3.3, "p": 1}]
     ass = C.build(ws, 0, "chat", speaker_at=lambda t: 0 if t < 1 else 1)
     assert "\\an1" in ass and "\\an3" in ass
+
+
+def test_every_sfx_kind_the_placer_can_emit_exists_and_is_spaced():
+    """sfx_events used to ask for a 'hit' that extras.SFX did not define (KeyError on any push zoom)."""
+    from clipper import extras
+    clip = {"final_start": 100.0, "zooms": [{"t": 5.0, "kind": "push"}, {"t": 5.3, "kind": "zoom"}], "cold_flip": 2.0, "cues": [{"s": 110.0, "e": 111.0}]}
+    ev = extras.sfx_events(clip, hook=True)
+    assert {k for _, k in ev} <= set(extras.SFX) and {"pop", "riser", "hit", "whoosh"} <= {k for _, k in ev}
+    assert all(b[0] - a[0] >= extras.MIN_SFX_GAP for a, b in zip(ev, ev[1:]))
+    assert len(extras.SFX) >= 12
+
+
+def test_all_sfx_synthesise(tmp_path):
+    from clipper import extras
+    for k in extras.SFX:
+        w = extras.sfx_wav(k, tmp_path)
+        assert w and __import__("os").path.getsize(w) > 500, k
+
+
+def test_attention_flags_dead_open_and_stalls_and_passes_a_lively_clip():
+    import numpy as np
+    from clipper import attention as AT
+    dead = AT.analyse(10, np.zeros(40), loud=np.full(10, -80.0), ev=np.zeros(10))
+    codes = {f[1] for f in dead["findings"]}
+    assert "dead_open" in codes and "stall" in codes
+    mot = np.full(40, 8.0)
+    ok = AT.analyse(10, mot, loud=np.full(10, -20.0), ev=np.array([2, 1, 1, 1, 0, 1, 1, 1, 1, 1]))
+    assert not [f for f in ok["findings"] if f[0] in ("blocker", "major")], ok["findings"]
+
+
+def test_attention_review_on_a_real_render_writes_a_strip(tmp_path):
+    from clipper import attention as AT
+    from tests.synth import make_video
+    v = tmp_path / "v.mp4"
+    make_video(v, dur=6, size="320x568", a_windows=[(0, 6)], cuts=[2.0, 4.0])
+    r = AT.review(v, 6.0, out_png=tmp_path / "s.png")
+    assert r["strip"] and (tmp_path / "s.png").stat().st_size > 2000 and r["stats"]["dur"] == 6.0
+
+
+def test_cold_open_range_picks_the_peak_sentence_and_refuses_an_opening_peak():
+    from clipper import design
+    ws = words(["Setting up the whole thing here.", "I was just walking down the road.", ("Then the car exploded right in front of me.", 1.0), "Anyway that was my day."])
+    s, e = ws[0]["s"], ws[-1]["e"] + .4
+    peak = next(w for w in ws if w["w"] == "exploded")["s"]
+    clip = {"final_start": s, "final_end": e, "peak": peak}
+    r = design.cold_open_range(clip, ws)
+    assert r and design.COLD_MIN <= r["b"] - r["a"] <= design.COLD_MAX and r["a"] <= peak <= r["b"]
+    assert design.cold_open_range({**clip, "peak": s + 1.0}, ws) is None
+
+
+def test_cold_open_render_prepends_the_payoff_and_shifts_words(tmp_path):
+    from clipper import render as R
+    from tests.synth import make_video
+    v = tmp_path / "v.mp4"
+    make_video(v, dur=14, size="320x568", a_windows=[(0, 14)])
+    ws = words(["one two three four five six seven eight nine ten eleven twelve."])
+    clip = {"id": 1, "final_start": 1.0, "final_end": 11.0, "cold_open": {"a": 6.0, "b": 8.0}, "zooms": [{"t": 3.0, "kind": "zoom"}], "cues": []}
+    t = R._cold_opened(str(v), clip, tmp_path, ws, [])
+    assert t, "intermediate not built"
+    path, c2, w2, _ = t
+    assert abs(c2["final_end"] - 12.0) < 1e-6 and c2["cold_flip"] == 2.0 and c2["final_start"] == 0.0
+    assert any(abs(z["t"] - 5.0) < 1e-6 for z in c2["zooms"])  # the old zoom at 3.0 moved by the 2 s teaser
+    from clipper.util import probe
+    assert abs(probe(path)["duration"] - 12.0) < 0.3

@@ -92,9 +92,19 @@ def contact_sheets(strips, out_dir, per=5, width=1600):
     return paths
 
 
-SFX = {  # synthesised with ffmpeg lavfi: no sample library, no licence question
-    "whoosh": "anoisesrc=d=0.45:c=pink:a=0.6:r=48000,highpass=f=500,lowpass=f=7000,afade=t=in:d=0.2,afade=t=out:st=0.2:d=0.25",
-    "pop": "aevalsrc='sin(2*PI*(1100-5000*t)*t)*exp(-28*t)':d=0.16:s=48000",
+SFX = {  # synthesised with ffmpeg lavfi: no sample library, no licence question. name -> (lavfi source, level dB under the voice)
+    "whoosh":      ("anoisesrc=d=0.45:c=pink:a=0.6:r=48000,highpass=f=500,lowpass=f=7000,afade=t=in:d=0.2,afade=t=out:st=0.2:d=0.25", -16),
+    "whoosh_long": ("anoisesrc=d=0.9:c=pink:a=0.6:r=48000,highpass=f=400,lowpass=f=6500,afade=t=in:d=0.55,afade=t=out:st=0.55:d=0.35", -17),
+    "pop":         ("aevalsrc='sin(2*PI*(1100-5000*t)*t)*exp(-28*t)':d=0.16:s=48000", -14),
+    "tick":        ("aevalsrc='sin(2*PI*2400*t)*exp(-120*t)':d=0.06:s=48000", -20),
+    "ding":        ("aevalsrc='(sin(2*PI*1568*t)+0.5*sin(2*PI*2093*t))*exp(-6*t)*0.6':d=0.8:s=48000", -17),
+    "hit":         ("aevalsrc='(sin(2*PI*(110-70*t)*t)*exp(-12*t))+0.25*(random(0)-0.5)*exp(-70*t)':d=0.4:s=48000", -13),
+    "boom":        ("aevalsrc='sin(2*PI*(70-35*t)*t)*exp(-3.2*t)':d=1.1:s=48000", -13),
+    "subdrop":     ("aevalsrc='sin(2*PI*(120-90*t)*t)*exp(-2.6*t)':d=1.0:s=48000", -14),
+    "scratch":     ("anoisesrc=d=0.35:c=white:a=0.5:r=48000,highpass=f=1500,lowpass=f=6000,tremolo=f=22:d=0.9,afade=t=out:st=0.2:d=0.15", -17),
+    "riser":       ("aevalsrc='sin(2*PI*(300+1500*t)*t)*t*0.7':d=0.9:s=48000", -18),
+    "glitch":      ("anoisesrc=d=0.18:c=white:a=0.4:r=48000,acrusher=bits=4:mode=log:aa=1,afade=t=out:st=0.1:d=0.08", -18),
+    "shutter":     ("anoisesrc=d=0.09:c=white:a=0.6:r=48000,highpass=f=2500,afade=t=out:st=0.03:d=0.06", -18),
 }
 
 
@@ -103,21 +113,38 @@ def sfx_wav(kind, out_dir):
     from .util import ffmpeg, run
     f = Path(out_dir) / f"_sfx_{kind}.wav"
     if not f.exists():
-        r = run([ffmpeg(), "-y", "-v", "error", "-f", "lavfi", "-i", SFX[kind], "-ac", "1", str(f)], timeout=60)
+        r = run([ffmpeg(), "-y", "-v", "error", "-f", "lavfi", "-i", SFX[kind][0], "-ac", "1", str(f)], timeout=60)
         if r.returncode:
             f.unlink(missing_ok=True)
             return None
     return str(f)
 
 
+MIN_SFX_GAP = 0.7  # seconds between two effects: sound design is sparing, two sounds on top of each other read as noise
+
+
+def sfx_db(kind):
+    return SFX[kind][1]
+
+
 def sfx_events(clip, hook):
-    """Where effects go: a pop as the headline appears, a whoosh just before each punch-in. -> [(t_seconds, kind)]. Nothing else: sound design is sparing."""
+    """Where effects go, in priority order (earlier wins when two fall within MIN_SFX_GAP). -> [(t_seconds, kind)].
+    headline pop; cold-open: riser into a hit at the flip; punch-in: whoosh then (push) a hit; stage-direction cue: pop; a cut-to-payoff caption: ding."""
     ev = [(0.08, "pop")] if hook else []
+    co = clip.get("cold_flip") or 0
+    if co:
+        ev += [(max(0.0, co - 0.9), "riser"), (co, "hit")]
     for z in clip.get("zooms") or []:
         ev.append((max(0.0, z["t"] - 0.12), "whoosh"))
         if z.get("kind") == "push":
             ev.append((z["t"], "hit"))  # a push lands a beat: the thump is the payoff, the whoosh is the approach
-    return ev
+    for cu in clip.get("cues") or []:
+        ev.append((max(0.0, cu["s"] - clip.get("final_start", 0.0)), "pop"))
+    kept = []
+    for t, k in ev:
+        if all(abs(t - t2) >= MIN_SFX_GAP for t2, _ in kept):
+            kept.append((round(t, 3), k))
+    return sorted(kept)
 
 
 TIGHT_GAP, TIGHT_KEEP = 0.8, 0.25   # remove a pause longer than this between two words, leaving this much silence
@@ -158,4 +185,4 @@ def kept_expr(removed, s, e):
     return "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in k)
 
 
-SFX["hit"] = "aevalsrc='(0.9*sin(2*PI*(48+60*exp(-18*t))*t)+0.25*(random(0)*2-1)*exp(-40*t))*exp(-7*t)':d=0.5:s=48000"  # low thump with a noise click: lands a payoff
+SFX["hit"] = ("aevalsrc='(0.9*sin(2*PI*(48+60*exp(-18*t))*t)+0.25*(random(0)*2-1)*exp(-40*t))*exp(-7*t)':d=0.5:s=48000", -13)  # low thump with a noise click: lands a payoff
