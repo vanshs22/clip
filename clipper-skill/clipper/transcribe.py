@@ -13,11 +13,25 @@ def _gpu():
     return d == "cuda" if d in ("cpu", "cuda") else bool(shutil.which("nvidia-smi"))
 
 
+def dedupe_repeats(words, max_run=3):
+    """Whisper loops on noisy audio (game music, crowd) and prints one token dozens of times ("ये ये ये ये ...", "GAMEPLAY GAMEPLAY ..."). Keep at most `max_run`
+    in a row (people do say "no no no"); a run longer than that is a recogniser loop, not speech. Words keep their own times."""
+    out, run, last = [], 0, None
+    for w in words:
+        k = re.sub(r"[^\w]+", "", w["w"].lower())
+        run = run + 1 if k == last else 1
+        last = k
+        if run <= max_run:
+            out.append(w)
+    return out
+
+
 def vocab_prompt(title="", channel="", tokens=(), limit=220):
     """Priming text for Whisper (initial_prompt): channel, title and the audience's own words (emotes, game terms, names) so they are spelled right.
     Plain words only; Whisper treats this as the previous sentence, so no instructions."""
     seen, out = set(), []
-    for t in [channel, *re.split(r"[\W_]+", title or ""), *tokens]:
+    title_words = re.split(r"[\W_]+", title or "") if os.environ.get("CLIPPER_PROMPT_TITLE") == "1" else []  # a title in the prompt was echoed back as "GAMEPLAY GAMEPLAY ..." loops on a real video
+    for t in [channel, *title_words, *tokens]:
         t = (t or "").strip()
         if len(t) >= 3 and t.lower() not in seen and not t.isdigit():
             seen.add(t.lower())
@@ -61,6 +75,7 @@ def _chunk(mp, src, a, length, wav, language, prompt=""):
         segs, info = model.transcribe(str(wav), word_timestamps=True, vad_filter=True, vad_parameters=VAD, language=language, **kw)
     part = [{"w": w.word.strip(), "s": round(float(a + w.start), 3), "e": round(float(a + w.end), 3), "p": round(float(w.probability), 3)} for s in segs for w in (s.words or []) if w.word.strip()]
     Path(wav).unlink(missing_ok=True)
+    part = dedupe_repeats(part)
     return part, (info.language if getattr(info, "language_probability", 0) >= 0.7 else None)
 
 

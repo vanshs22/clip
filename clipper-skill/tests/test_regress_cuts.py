@@ -120,7 +120,7 @@ def test_vocab_prompt_and_chat_tokens():
     chat = [{"m": "KEKW so funny"}] * 4 + [{"m": "ok lol"}]
     assert T.chat_tokens(chat) == ["KEKW"]
     p = T.vocab_prompt("Elden Ring boss run", "xQc", ["KEKW"])
-    assert "xQc" in p and "Elden" in p and "KEKW" in p and len(p) <= 220
+    assert "xQc" in p and "KEKW" in p and "Elden" not in p and len(p) <= 220          # title words are opt-in (CLIPPER_PROMPT_TITLE=1): they got echoed back as loops
 
 
 # ------------------------------------------------------------ finder: local evidence, judge edge checks, ranking, event discount
@@ -559,3 +559,10 @@ def test_candidates_are_clamped_into_one_section_and_times_map_back():
     out = lite.clamp_to_sections([c, {"final_start": 61, "final_end": 64, "peak": 62}], secs)
     assert len(out) == 1 and out[0]["final_end"] == 60.0 and out[0]["section"] == 0  # trimmed to the section; the 3 s sliver is dropped
     assert lite.to_orig(secs, 10.0) == 1010.0 and lite.to_orig(secs, 70.0) == 5010.0 and lite.to_orig(secs, 200.0) is None
+
+
+def test_recogniser_loops_are_collapsed_and_titles_do_not_prime_whisper():
+    from clipper import transcribe as T
+    ws = [{"w": w, "s": float(i), "e": i + .5} for i, w in enumerate("ये ये ये ये ये ये no no no GAMEPLAY GAMEPLAY GAMEPLAY GAMEPLAY ok".split())]
+    assert [w["w"] for w in T.dedupe_repeats(ws)] == ["ये", "ये", "ये", "no", "no", "no", "GAMEPLAY", "GAMEPLAY", "GAMEPLAY", "ok"]   # a loop is cut to 3, "no no no" survives
+    assert T.vocab_prompt("MY FIRST MISSION GAMEPLAY", "Techno Gamerz", ["KEKW"]) == "Techno Gamerz, KEKW"
