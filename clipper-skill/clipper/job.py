@@ -373,7 +373,7 @@ def edit_clip(j, cid, ops):
     if "cold_open" in ops:  # show the payoff beat first, then rewind (a PROPOSAL the user sees in the draft); "off" removes it
         from . import design as D
         if ops["cold_open"] in ("on", "auto"):
-            r = D.cold_open_range(c, words)
+            r = D.cold_open_range(c, words, cuts=(jload(j.p("signals.json")) or {}).get("cuts", []))
             if r is None:
                 raise SystemExit("cold open: this clip has no peak far enough from its start (it already opens on the payoff), nothing to flip")
             c["cold_open"] = r

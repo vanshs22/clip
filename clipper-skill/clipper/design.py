@@ -6,6 +6,7 @@ from . import boundaries as B, extras, music
 from .captions import POWER
 
 MAX_EVENTS, MIN_GAP, FIRST_FREE = 4, 6.0, 1.5
+INTERRUPT_GAP = 6.5   # s: a still stretch longer than this gets a gentle punch-in
 KINDS = {"zoom": {"amt": 1.10, "dur": 1.6, "ramp": 0.30}, "push": {"amt": 1.18, "dur": 2.0, "ramp": 0.12}}
 
 
@@ -14,10 +15,10 @@ def _zoom(kind, t):
 
 
 SURPRISE = re.compile(r"(\bwait\b|\bwhat\b|\bno way\b|\bomg\b|\bbro\b|\bhold on\b|\bwtf\b|अरे|ओए|एक मिनट|क्या हो गया|नहीं नहीं|हे भगवान|अबे|\bहै ना\b)", re.I)
-COLD_MIN, COLD_MAX, COLD_AFTER = 1.2, 3.0, 6.0   # teaser length bounds (s); the peak must sit at least COLD_AFTER into the clip or the opening already is the payoff
+COLD_MIN, COLD_MAX, COLD_AFTER = 1.2, 3.8, 6.0   # teaser length bounds (s); the peak must sit at least COLD_AFTER into the clip or the opening already is the payoff
 
 
-def cold_open_range(clip, words, peak=None):
+def cold_open_range(clip, words, peak=None, cuts=()):
     """The beat to show FIRST (cold open: payoff, then rewind): -> {"a", "b"} source seconds on word boundaries, COLD_MIN..COLD_MAX long, or None when the clip
     already opens on its peak or has no usable peak. Prefers the sentence that holds the peak; otherwise the words around it."""
     s, e = clip["final_start"], clip["final_end"]
@@ -46,6 +47,13 @@ def cold_open_range(clip, words, peak=None):
             sc = 3.0 + max(0.0, 1.0 - abs((t0 + t1) / 2 - peak) / 12.0)
             if t1 - t0 >= COLD_MIN and sc > best_sc:
                 best, best_sc = (t0, t1), sc
+    if best and cuts:  # words come a little before the picture that explains them: start the teaser at the scene change that follows (within 6 s) so the viewer SEES it
+        nxt = [c for c in cuts if best[0] <= c <= best[0] + 6.0 and c + COLD_MIN <= e - 1.0]
+        if nxt:
+            t0 = max(s + COLD_AFTER, nxt[0] - 0.5)
+            nw = [w for w in cw if t0 - 0.05 <= w["s"] and w["e"] <= t0 + COLD_MAX]
+            t0 = nw[0]["s"] if nw and nw[0]["s"] - t0 < 0.8 else t0
+            best = (t0, max(nw[-1]["e"] if nw else t0 + COLD_MIN, t0 + COLD_MIN))
     if best and best_sc >= 2.0:
         return {"a": round(best[0], 3), "b": round(best[1] + 0.05, 3)}
     lo = next((w for w in cw if w["e"] >= peak - 0.6), None)
@@ -97,6 +105,18 @@ def propose(clip, words, profile="", cuts=(), cat=None, music_ok=True, trend=(),
             zooms.append(_zoom("zoom", t))
             why.append(f"zoom at {t:.1f}s: new thought after a {gap:.1f}s pause")
     zooms.sort(key=lambda z: z["t"])
+    # 3) pattern interrupts: a short-attention viewer needs a change every few seconds; fill any long still stretch with a gentle punch-in (never a hard cut into the talk)
+    for _ in range(MAX_EVENTS + 2 - len(zooms)):
+        pts = [0.0] + [z["t"] for z in zooms] + [d]
+        gap, k = max(((b - a, i) for i, (a, b) in enumerate(zip(pts, pts[1:]))), default=(0, 0))
+        if gap <= INTERRUPT_GAP:
+            break
+        t = pts[k] + gap / 2
+        if not (FIRST_FREE + 1 <= t <= d - 2.0):
+            break
+        zooms.append({"t": round(t, 2), "kind": "zoom", "amt": 1.06, "dur": 1.3, "ramp": 0.25})
+        why.append(f"punch-in at {t:.1f}s: {gap:.0f}s with nothing changing (pattern interrupt)")
+        zooms.sort(key=lambda z: z["t"])
     gone = sum(b - a for a, b in extras.tighten_plan(words, s, e))
     tighten = gone >= 1.0
     if tighten:
