@@ -144,9 +144,10 @@ def main():
     (kd / "kernel-metadata.json").write_text(json.dumps({"id": f"{user}/{k_slug}", "title": "clipper gpu render", "code_file": "run_kernel.py", "language": "python", "kernel_type": "script",
                                                          "is_private": True, "enable_gpu": True, "enable_internet": True, "dataset_sources": [f"{user}/{ds_slug}"]}))
     r = run(["kaggle", "kernels", "push", "-p", str(kd)])
-    print("kernel:", (r.stdout + r.stderr).strip().splitlines()[-1][:200])
-    if r.returncode:
-        raise SystemExit("kernel push failed")
+    msg = (r.stdout + r.stderr).strip()
+    print("kernel:", (msg.splitlines() or [""])[-1][:200])
+    if r.returncode or re.search(r"error|maximum|not found|denied", msg, re.I):  # the CLI exits 0 on some push errors (e.g. "Maximum batch GPU session count of 2 reached")
+        raise SystemExit("kernel push failed: " + msg[-200:] + "\nOpen kaggle.com/code > Your Work and stop running GPU sessions, then run again (I never stop your sessions).")
     t_push = time.time()
     status = ""
     while time.time() - t_push < 3000:
