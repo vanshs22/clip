@@ -6,13 +6,13 @@ from .util import percentile_rank
 
 # speech, visual, audio, chat, events (PANNs), ocr; hook is added after boundaries. Renormalised over the signals that exist.
 PROFILES = {  # "heat" = YouTube most-replayed heatmap. Weights are configurable starting points, benchmarked in golden/, NOT proven constants
-    "podcast":   {"speech": .40, "visual": .05, "audio": .15, "chat": .20, "events": .15, "ocr": .00, "heat": .05, "clips": 0.05, "layout": "fill"},
-    "interview": {"speech": .40, "visual": .05, "audio": .20, "chat": .15, "events": .10, "ocr": .00, "heat": .05, "clips": 0.05, "layout": "fill"},
-    "gaming":    {"speech": .15, "visual": .25, "audio": .20, "chat": .20, "events": .10, "ocr": .10, "heat": .05, "clips": 0.15, "layout": "fit"},
-    "irl":       {"speech": .25, "visual": .20, "audio": .15, "chat": .20, "events": .15, "ocr": .05, "heat": .05, "clips": 0.15, "layout": "fill"},
-    "comedy":    {"speech": .30, "visual": .05, "audio": .20, "chat": .15, "events": .30, "ocr": .00, "heat": .05, "clips": .15, "layout": "fill"},
-    "sports":    {"speech": .15, "visual": .20, "audio": .25, "chat": .15, "events": .10, "ocr": .15, "heat": .05, "clips": 0.15, "layout": "fit"},
-    "auto":      {"speech": .25, "visual": .15, "audio": .15, "chat": .20, "events": .15, "ocr": .10, "heat": .05, "clips": 0.15, "layout": "fill"},
+    "podcast":   {"speech": .40, "visual": .05, "audio": .15, "chat": .20, "events": .15, "ocr": .00, "heat": .05, "clips": 0.05, "comments": 0.05, "layout": "fill"},
+    "interview": {"speech": .40, "visual": .05, "audio": .20, "chat": .15, "events": .10, "ocr": .00, "heat": .05, "clips": 0.05, "comments": 0.05, "layout": "fill"},
+    "gaming":    {"speech": .15, "visual": .25, "audio": .20, "chat": .20, "events": .10, "ocr": .10, "heat": .05, "clips": 0.15, "comments": 0.20, "layout": "fit"},
+    "irl":       {"speech": .25, "visual": .20, "audio": .15, "chat": .20, "events": .15, "ocr": .05, "heat": .05, "clips": 0.15, "comments": 0.15, "layout": "fill"},
+    "comedy":    {"speech": .30, "visual": .05, "audio": .20, "chat": .15, "events": .30, "ocr": .00, "heat": .05, "clips": .15, "comments": 0.15, "layout": "fill"},
+    "sports":    {"speech": .15, "visual": .20, "audio": .25, "chat": .15, "events": .10, "ocr": .15, "heat": .05, "clips": 0.15, "comments": 0.15, "layout": "fit"},
+    "auto":      {"speech": .25, "visual": .15, "audio": .15, "chat": .20, "events": .15, "ocr": .10, "heat": .05, "clips": 0.15, "comments": 0.15, "layout": "fill"},
 }
 def _load_weights(path=None):
     """CLIPPER_WEIGHTS=weights.json ({profile: {signal: w}}, written by scripts/fit_weights.py) overrides the hand-set weights profile by profile.

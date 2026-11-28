@@ -1,0 +1,222 @@
+"""Lite scan: choose the moments from what YouTube already knows (auto-captions, timestamped comments, the "most replayed" heatmap, [Laughter] tags) WITHOUT
+downloading the video, then download only those sections and stitch them into one short "digest" file. Everything after that (Whisper for exact word times, audio and
+motion signals, judging, rendering) runs on the digest: minutes instead of the whole VOD, and a few hundred MB instead of gigabytes.
+Honest limits: YouTube's auto-captions are rougher than Whisper (names, Hindi/Hinglish) and have no word end times, so they only PICK windows; the real cut points
+come from Whisper and the waveform on the downloaded sections. Comments and heatmap exist only on some videos; a live-chat replay exists only for streams."""
+import json, math, os, re
+from pathlib import Path
+from . import ingest, score, signals as S
+from .util import ffmpeg, jload, jsave, note_skipped, probe, run
+
+TS = re.compile(r"(?<![\d:])(\d{1,2}):(\d{2})(?::(\d{2}))?(?![\d:])")
+TAG = re.compile(r"^\[(.+)\]$")
+LAUGH_TAGS = re.compile(r"laugh|applause|cheer|hans|हँस|तालि|haha", re.I)
+PAD, MIN_W, MAX_W = 6.0, 25.0, 150.0
+
+
+def parse_json3(data):
+    """YouTube json3 captions -> (words [{"w","s","e","p"}], tags [(t, "Laughter")]). ASR captions carry word starts only: end = next start (max 0.6 s)."""
+    words, tags = [], []
+    for ev in data.get("events") or []:
+        for seg in ev.get("segs") or []:
+            t = (seg.get("utf8") or "").strip()
+            if not t:
+                continue
+            s = ((ev.get("tStartMs") or 0) + (seg.get("tOffsetMs") or 0)) / 1000.0
+            m = TAG.match(t)
+            if m:
+                tags.append((s, m.group(1)))
+            else:
+                words.append({"w": t, "s": round(s, 2), "e": round(s + 0.4, 2), "p": 0.5})
+    for a, b in zip(words, words[1:]):
+        a["e"] = round(min(max(a["e"], a["s"] + 0.1), b["s"], a["s"] + 0.6) if b["s"] > a["s"] else a["s"] + 0.1, 2)
+    return words, tags
+
+
+def comment_moments(comments, duration):
+    """Timestamps people wrote in comments ("12:34 this part") -> [(seconds, weight)]: weight = log(likes+1)+1. Replies count; 0:00-style chapter lists are ignored."""
+    out = []
+    for c in comments or []:
+        for m in TS.finditer(c.get("text") or ""):
+            h, mi, se = m.group(1), m.group(2), m.group(3)
+            t = (int(h) * 3600 + int(mi) * 60 + int(se)) if se else int(h) * 60 + int(mi)
+            if 5 < t < duration and int(mi) < 60:
+                out.append((float(t), math.log1p(max(0, c.get("like_count") or 0)) + 1.0))
+    return out
+
+
+def moment_series(moments, duration, half=8.0):
+    s = [0.0] * (int(duration) + 1)
+    for t, w in moments:
+        for i in range(max(0, int(t - half)), min(len(s), int(t + half) + 1)):
+            s[i] = max(s[i], w * (1 - abs(i - t) / (half + 1)))
+    return s
+
+
+def tag_series(tags, duration):
+    """[Laughter] / [Applause] / [Cheering] marks in the captions -> 1.0 for 4 s around them."""
+    s = [0.0] * (int(duration) + 1)
+    for t, name in tags:
+        if LAUGH_TAGS.search(name):
+            for i in range(max(0, int(t - 2)), min(len(s), int(t + 3))):
+                s[i] = 1.0
+    return s
+
+
+def pick_windows(words, tags, comments, heat, duration, n, profile="gaming"):
+    """-> [(start, end, why)] original-video windows, sorted by start: the strongest moments by captions + comments + heatmap, padded and merged."""
+    series = {"speech": S.text_series(words, duration) if words else [], "events": tag_series(tags, duration), "comments": moment_series(comment_moments(comments, duration), duration),
+              "heat": S.heat_series(heat, duration) if heat else []}
+    series = {k: v for k, v in series.items() if any(v)}
+    if not series:
+        return []
+    cands = score.candidates(words, duration, series, profile, n=n * 3)
+    out = []
+    for c in cands[:n * 2]:
+        a, b = max(0.0, c["final_start"] - PAD), min(duration, c["final_end"] + PAD)
+        if b - a < MIN_W:
+            mid = (a + b) / 2
+            a, b = max(0.0, mid - MIN_W / 2), min(duration, mid + MIN_W / 2)
+        if b - a > MAX_W:
+            b = a + MAX_W
+        out.append([a, b, ",".join(k for k in ("comments", "events", "heat") if k in series and c.get("signals", {}).get(k, 0) > 0.6) or "captions"])
+    out.sort()
+    merged = []
+    for w in out:
+        if merged and w[0] <= merged[-1][1] + 2:
+            merged[-1][1] = max(merged[-1][1], w[1])
+            merged[-1][2] = merged[-1][2]
+        else:
+            merged.append(w)
+    return [(round(a, 1), round(b, 1), why) for a, b, why in merged[:n * 2]]
+
+
+def to_orig(sections, t):
+    """Digest time -> original-video time (None if t falls outside every section)."""
+    for s in sections:
+        if s["d_start"] - 0.01 <= t <= s["d_end"] + 0.01:
+            return round(s["o_start"] + (t - s["d_start"]), 2)
+    return None
+
+
+def clamp_to_sections(cands, sections):
+    """A candidate must live inside ONE section: the join between two sections is a jump in the original video, not a sentence break. Moves the window into the
+    section that holds its peak and trims it there; drops it if too little is left."""
+    out = []
+    for c in cands:
+        mid = c.get("peak", (c["final_start"] + c["final_end"]) / 2)
+        sec = next((s for s in sections if s["d_start"] <= mid <= s["d_end"]), None)
+        if sec is None:
+            continue
+        a, b = max(c["final_start"], sec["d_start"]), min(c["final_end"], sec["d_end"])
+        if b - a < 8:
+            continue
+        c = {**c, "final_start": round(a, 3), "final_end": round(b, 3), "section": sec["i"]}
+        out.append(c)
+    return out
+
+
+def _yt(cookies, *args, timeout=900, env=None):
+    exe = ingest.ytdlp()
+    if exe is None:
+        raise SystemExit("yt-dlp is not installed: pip install yt-dlp")
+    return run([*exe, *ingest.YT, *ingest._cookies(cookies), *args], timeout=timeout, **({"env": env} if env else {}))
+
+
+def fetch_scan_data(url, cookies, work, max_comments=300):
+    """Metadata + comments + auto-captions of the ORIGINAL language, no media. -> (info, words, tags, comments)."""
+    work = Path(work)
+    work.mkdir(parents=True, exist_ok=True)
+    r = _yt(cookies, "--skip-download", "--write-comments", "--extractor-args", f"youtube:max_comments={max_comments},all,all,0;comment_sort=top", "-J", url)
+    try:
+        info = json.loads(r.stdout)
+    except json.JSONDecodeError:
+        raise SystemExit(f"could not read the video's metadata: {ingest.hint_for(r.stderr) if hasattr(ingest, 'hint_for') else (r.stderr or '')[-300:]}")
+    caps = info.get("automatic_captions") or {}
+    lang = next((k for k in caps if k.endswith("-orig")), None) or info.get("language") or ("en" if "en" in caps else next(iter(caps), None))
+    words, tags = [], []
+    if lang and (lang in caps or lang.replace("-orig", "") in caps):
+        _yt(cookies, "--skip-download", "--write-auto-subs", "--sub-langs", lang, "--sub-format", "json3", "-o", str(work / "cap"), url)
+        f = next(iter(sorted(work.glob("cap*.json3"))), None)
+        if f:
+            words, tags = parse_json3(json.loads(f.read_text(encoding="utf-8")))
+    else:
+        note_skipped("auto-captions", "this video has none: moments are picked from comments/heatmap only")
+    return info, words, tags, info.get("comments") or []
+
+
+def download_sections(url, windows, cookies, dest):
+    """One yt-dlp run, one section download per window (no full video). -> [(window, file)] in window order; a window that failed is skipped and reported."""
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    args = []
+    for a, b, _ in windows:
+        args += ["--download-sections", f"*{a:.1f}-{b:.1f}"]
+    env = {**os.environ, **({"http_proxy": os.environ["HTTPS_PROXY"]} if os.environ.get("HTTPS_PROXY") else {})}  # yt-dlp hands the URL to ffmpeg, which reads http_proxy, not HTTPS_PROXY
+    r = _yt(cookies, "-f", "bv*[height<=1080]+ba/b[height<=1080]/b", "--merge-output-format", "mp4", "--force-keyframes-at-cuts", "--ffmpeg-location", ffmpeg(), "-N", "4",
+            "-o", str(dest / "sec_%(section_start)s_%(section_end)s.%(ext)s"), *args, url, timeout=7200, env=env)
+    out = []
+    for w in windows:
+        f = next(iter(sorted(dest.glob(f"sec_{w[0]:.1f}_{w[1]:.1f}.mp4"))), None) or next(iter(sorted(dest.glob(f"sec_{int(w[0])}*_{int(w[1])}*.mp4"))), None)
+        if f:
+            out.append((w, f))
+        else:
+            note_skipped("section download", f"{w[0]:.0f}-{w[1]:.0f}s failed: {(r.stderr or '').strip().splitlines()[-1][:120] if (r.stderr or '').strip() else 'no file'}")
+    return out
+
+
+def cut_local(src, windows, dest):
+    """Cut the windows out of a file we already have (stream copy: seconds, no re-encode; each start lands on the previous keyframe, which the 6 s padding absorbs)."""
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    out = []
+    for a, b, why in windows:
+        f = dest / f"sec_{a:.1f}_{b:.1f}.mp4"
+        r = run([ffmpeg(), "-y", "-v", "error", "-ss", f"{a:.2f}", "-i", str(src), "-t", f"{b - a:.2f}", "-c", "copy", "-avoid_negative_ts", "make_zero", str(f)], timeout=600)
+        if r.returncode == 0 and f.exists():
+            out.append(((a, b, why), f))
+        else:
+            note_skipped("section cut", f"{a:.0f}-{b:.0f}s: {(r.stderr or '').strip()[-100:]}")
+    return out
+
+
+def stitch(parts, out):
+    """Concatenate section files into one digest and return the section map [{i, o_start, o_end, d_start, d_end}]. Stream copy first (all sections share codec
+    parameters); re-encode only if that fails."""
+    out = Path(out)
+    lst = out.parent / "digest.txt"
+    secs, t = [], 0.0
+    for i, (w, f) in enumerate(parts):
+        d = probe(str(f))["duration"]
+        secs.append({"i": i, "o_start": w[0], "o_end": w[0] + d, "d_start": round(t, 3), "d_end": round(t + d, 3), "why": w[2]})
+        t += d
+    lst.write_text("".join(f"file '{Path(f).resolve()}'\n" for _, f in parts))
+    r = run([ffmpeg(), "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(out)], timeout=3600)
+    if r.returncode or not out.exists():
+        r = run([ffmpeg(), "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-c:a", "aac", str(out)], timeout=7200)
+        if r.returncode:
+            raise SystemExit(f"could not stitch the sections: {(r.stderr or '')[-300:]}")
+    return secs
+
+
+def build_digest(url, dest, cookies, clips, profile="gaming"):
+    """The whole lite ingest. -> {"path", "sections", "meta", "info"}; raises SystemExit with a reason when no signal exists to pick moments from."""
+    info, words, tags, comments = fetch_scan_data(url, cookies, Path(dest) / "scan")
+    d = float(info.get("duration") or 0)
+    if d <= 0:
+        raise SystemExit("lite scan needs a recorded video with a known duration (live streams: clipper watch)")
+    wins = pick_windows(words, tags, comments, info.get("heatmap"), d, max(4, int(clips) * 3), profile)
+    if not wins:
+        raise SystemExit("lite scan found no captions, timestamped comments or heatmap for this video: use the full download (drop --lite)")
+    if os.environ.get("CLIPPER_LITE_DL", "full") == "sections":  # least bandwidth (needs a fast ffmpeg route to YouTube; slow through some proxies)
+        parts = download_sections(url, wins, cookies, Path(dest) / "sections")
+    else:  # one fast native download of the video, then cut the windows locally; nothing else is analysed
+        src = ingest.download(url, dest, cookies)
+        parts = cut_local(src, wins, Path(dest) / "sections")
+    if not parts:
+        raise SystemExit("no section could be downloaded")
+    secs = stitch(parts, Path(dest) / "digest.mp4")
+    meta = {k: info.get(k) for k in ("title", "uploader", "channel", "duration", "view_count", "upload_date")}
+    meta.update(kind="url", state="recorded", lite={"windows": len(wins), "captions_words": len(words), "comment_moments": len(comment_moments(comments, d)), "tags": len(tags), "heatmap": bool(info.get("heatmap"))})
+    jsave(Path(dest) / "scan" / "windows.json", {"windows": wins, "sections": secs})
+    return {"path": str(Path(dest) / "digest.mp4"), "sections": secs, "meta": meta}

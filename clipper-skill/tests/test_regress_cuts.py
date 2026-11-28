@@ -521,3 +521,41 @@ def test_genre_words_map_to_moods_and_lookalike_queries():
     cat = [{"file": "a", "title": "calm_one", "mood": ["calm"], "license": "L"}, {"file": "b", "title": "hype_one", "mood": ["energetic"], "license": "L"}]
     assert MU.pick({"id": 1}, "", cat, trend)["title"] == "hype_one"                                  # the niche's trend breaks the tie for a clip with no mood of its own
     assert MU.pick({"id": 1}, "", cat, trend, exclude={"hype_one"})["title"] == "calm_one"
+
+
+# ------------------------------------------------------------ lite scan: pick moments without downloading the video
+def test_json3_captions_parse_into_words_and_tags():
+    from clipper import lite
+    data = {"events": [{"tStartMs": 1000, "segs": [{"utf8": "this"}, {"utf8": " is", "tOffsetMs": 400}, {"utf8": " wild", "tOffsetMs": 900}]},
+                       {"tStartMs": 5000, "segs": [{"utf8": "[Laughter]"}]}, {"tStartMs": 6000, "segs": [{"utf8": "\n"}]}]}
+    ws, tags = lite.parse_json3(data)
+    assert [w["w"] for w in ws] == ["this", "is", "wild"] and ws[0]["s"] == 1.0 and ws[1]["s"] == 1.4 and ws[0]["e"] <= ws[1]["s"]
+    assert tags == [(5.0, "Laughter")]
+
+
+def test_comment_timestamps_become_weighted_moments():
+    from clipper import lite
+    cm = [{"text": "12:34 this part is insane", "like_count": 900}, {"text": "1:02:03 and here", "like_count": 3}, {"text": "chapter 0:01 intro", "like_count": 5}, {"text": "at 99:99 no", "like_count": 1},
+          {"text": "great video", "like_count": 50}]
+    ms = dict(lite.comment_moments(cm, 6000))
+    assert 754.0 in ms and 3723.0 in ms and ms[754.0] > ms[3723.0] and 1.0 not in ms and len(ms) == 2
+
+
+def test_windows_follow_comments_and_laughter_and_merge():
+    from clipper import lite
+    ws = words([f"filler sentence number {i} goes here." for i in range(400)], pause=0.2)
+    d = int(ws[-1]["e"]) + 5
+    cm = [{"text": f"{int(d * .3) // 60}:{int(d * .3) % 60:02d} lol", "like_count": 5000}] * 3
+    wins = lite.pick_windows(ws, [(d * .7, "Laughter")], cm, None, d, 4, "gaming")
+    assert wins and all(lite.MIN_W <= b - a <= lite.MAX_W + 0.1 for a, b, _ in wins)
+    assert any(a <= d * .3 <= b for a, b, _ in wins), (d * .3, wins)
+    assert all(wins[i][1] < wins[i + 1][0] + 2.01 for i in range(len(wins) - 1)) and wins == sorted(wins)
+
+
+def test_candidates_are_clamped_into_one_section_and_times_map_back():
+    from clipper import lite
+    secs = [{"i": 0, "o_start": 1000.0, "o_end": 1060.0, "d_start": 0.0, "d_end": 60.0}, {"i": 1, "o_start": 5000.0, "o_end": 5050.0, "d_start": 60.0, "d_end": 110.0}]
+    c = {"final_start": 50.0, "final_end": 80.0, "peak": 55}                      # straddles the join; its peak is in section 0
+    out = lite.clamp_to_sections([c, {"final_start": 61, "final_end": 64, "peak": 62}], secs)
+    assert len(out) == 1 and out[0]["final_end"] == 60.0 and out[0]["section"] == 0  # trimmed to the section; the 3 s sliver is dropped
+    assert lite.to_orig(secs, 10.0) == 1010.0 and lite.to_orig(secs, 70.0) == 5010.0 and lite.to_orig(secs, 200.0) is None

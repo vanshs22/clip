@@ -37,11 +37,11 @@ def load_config():
 
 from .platforms import CHOICES as PLATFORM_CHOICES
 COMMON = ("clips", "profile", "style", "model", "chat", "cookies", "transcript", "draft", "upscale", "speakers",
-          "quality", "style_file", "logo", "fade", "fast", "chat_full", "platform", "review")
+          "quality", "style_file", "logo", "fade", "fast", "chat_full", "platform", "review", "lite")
 
 
 def opts_of(a):
-    return {k: getattr(a, k, None) for k in COMMON if getattr(a, k, None) is not None and not (k in ("draft", "fade", "fast", "chat_full", "review") and getattr(a, k) is False)}
+    return {k: getattr(a, k, None) for k in COMMON if getattr(a, k, None) is not None and not (k in ("draft", "fade", "fast", "chat_full", "review", "lite") and getattr(a, k) is False)}
 
 
 def get(a):
@@ -712,7 +712,7 @@ def add_common(s):
     s.add_argument("--profile", choices=PROFILE_CHOICES, help="default: auto-detected from the content")
     s.add_argument("--style", choices=STYLE_CHOICES), s.add_argument("--style-file", help="JSON overrides for --style custom")
     s.add_argument("--model", help="light|balanced|quality|<whisper model>"), s.add_argument("--quality", choices=["draft", "normal", "high"])
-    s.add_argument("--chat"), s.add_argument("--cookies"), s.add_argument("--transcript"), s.add_argument("--logo"), s.add_argument("--fade", action="store_true"), s.add_argument("--review", action="store_true", help="REVIEW MODE: the user approves clips, design, captions and the final video in order; nothing is exported before that"), s.add_argument("--platform", choices=PLATFORM_CHOICES, help="caption safe zone + length warning: universal (default) | tiktok | shorts | reels | none")
+    s.add_argument("--chat"), s.add_argument("--cookies"), s.add_argument("--transcript"), s.add_argument("--logo"), s.add_argument("--fade", action="store_true"), s.add_argument("--lite", action="store_true", help="pick moments from captions/comments/heatmap WITHOUT downloading the video, then download only those sections (long videos: minutes, not an hour)"), s.add_argument("--review", action="store_true", help="REVIEW MODE: the user approves clips, design, captions and the final video in order; nothing is exported before that"), s.add_argument("--platform", choices=PLATFORM_CHOICES, help="caption safe zone + length warning: universal (default) | tiktok | shorts | reels | none")
     s.add_argument("--draft", action="store_true"), s.add_argument("--speakers", choices=["auto", "off"])
     s.add_argument("--upscale", choices=["auto", "ai", "off"], help="auto: lanczos+sharpen (default). ai: Real-ESRGAN, opt-in, LOOK at a frame: the default model cartoonises faces")
     s.add_argument("--fast", action="store_true", help="long sources (>15 min): transcribe only the windows loudness/chat/motion point at (about 3x --clips windows) instead of everything")

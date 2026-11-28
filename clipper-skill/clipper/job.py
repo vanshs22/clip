@@ -1,6 +1,6 @@
 """Resumable pipeline. Every stage writes one artifact; a stage whose artifact exists is skipped.
 So a crash, a failed render or an edit never repeats download, transcription or analysis."""
-import concurrent.futures as cf, os, shutil, time, uuid
+import concurrent.futures as cf, os, re, shutil, time, uuid
 from pathlib import Path
 from . import chat as chat_mod, edges, ingest, judge, layouts, render as R, score, signals as S, transcribe as T
 from .util import check_disk, digest, file_fingerprint, hms, jload, jsave, log_event, note_skipped, pid_alive, probe, skipped, validate_source
@@ -11,11 +11,11 @@ ART = {"ingest": "source.json", "transcribe": "transcript.json", "signals": "sig
        "select": "plan.json", "speakers": "speakers.json", "render": "render.json", "qc": "report.json"}
 DEFAULTS = {"clips": 10, "profile": "auto", "style": "auto", "model": "balanced", "chat": None, "cookies": None,
             "transcript": None, "fast": False, "chat_full": False, "draft": False, "upscale": "auto", "speakers": "auto",
-            "quality": "normal", "live_events": None, "style_file": None, "logo": None, "fade": False, "platform": "universal", "review": False}
+            "quality": "normal", "live_events": None, "style_file": None, "logo": None, "fade": False, "platform": "universal", "review": False, "lite": False}
 # which options each stage's result depends on. Upstream stages are chained in automatically, so e.g. `clips` (select) invalidates
 # select/speakers?/render/qc but never ingest/transcribe/signals/candidates; `style` is only consulted at render time.
 STAGE_OPTS = {
-    "ingest": ("cookies", "chat_full"), "transcribe": ("model", "transcript", "fast"), "signals": ("chat",),
+    "ingest": ("cookies", "chat_full", "lite"), "transcribe": ("model", "transcript", "fast"), "signals": ("chat",),
     "candidates": ("profile", "live_events"),
     "select": ("clips", "upscale"),
     "speakers": ("speakers",), "render": ("draft", "style", "style_file", "logo", "fade", "quality", "upscale", "platform"), "qc": ("draft",),
@@ -314,6 +314,13 @@ def edit_clip(j, cid, ops):
 # ---- stages -------------------------------------------------------------------------------------------------
 def _ingest(j, o):
     check_disk(j.dir, float(os.environ.get("CLIPPER_MIN_FREE_GB", 2)))
+    if o.get("lite") and re.match(r"https?://", str(o["src"])):  # moments from captions/comments/heatmap, then ONLY those sections are downloaded
+        from . import lite
+        dg = lite.build_digest(o["src"], j.p("media"), o["cookies"], int(o.get("clips") or 10))
+        info = probe(dg["path"])
+        jsave(j.p("source.json"), {"path": dg["path"], "info": info, "meta": dg["meta"], "viewer_clips": None, "chat": None, "fingerprint": file_fingerprint(dg["path"]), "heatmap": None,
+                                   "sections": dg["sections"], "orig_duration": dg["meta"]["duration"], "url": o["src"]})
+        return
     meta = ingest.inspect(o["src"], o["cookies"])
     if meta["state"] == "live":
         raise SystemExit("This source is LIVE. Use `clipper watch <url>` (records, finds moments, finalizes automatically).")
@@ -396,10 +403,14 @@ def _signals(j, o):
 def _candidates(j, o):
     src, words, sig = jload(j.p("source.json")), jload(j.p("transcript.json"))["words"], jload(j.p("signals.json"))
     d = src["info"]["duration"]
+    secs = src.get("sections")
     prof = score.auto_profile(words, d, sig) if o["profile"] == "auto" else o["profile"]
     skip = set(os.environ.get("CLIPPER_EXCLUDE_SIGNALS", "").split(","))  # benchmarks labelled from viewer clips must not also use them as a signal (circular)
     series = {k: ([] if k in skip else sig.get(k, [])) for k in ("speech", "audio", "visual", "chat", "events", "ocr", "heat", "clips")}
     cs = score.candidates(words, d, series, prof, n=min(120, max(40, int(o["clips"]) * 4)), cuts=sig.get("cuts"), reaction=sig.get("events"))
+    if secs:  # lite digest: a candidate must stay inside one downloaded section
+        from . import lite
+        cs = lite.clamp_to_sections(cs, secs)
     if o.get("live_events") and Path(o["live_events"]).exists():  # candidates found during the stream: same refinement, small evidence bonus
         cs = score.dedupe(sorted(cs + score.live_candidates(words, d, jload(o["live_events"], []), sig.get("cuts")), key=lambda c: -c["score"]))
     flat = [c for c in cs if S.flat_share(sig.get("detail"), c["final_start"], c["final_end"]) >= S.FLAT_SHARE]  # ad breaks, "starting soon", solid/blurred slates are not moments

@@ -14,7 +14,7 @@ dependencies = []                      # CORE = Python standard library + an ffm
 [project.optional-dependencies]
 # Install only what you need. `pip install clipper[recommended]` = the everyday set. Pins are the versions validated in this project (see requirements-lock.txt).
 downloader    = ["yt-dlp[default]==2026.10.26", "streamlink"]
-transcription = ["faster-whisper==1.2.1"]
+transcription = ["faster-whisper==1.2.1", "av>=14,<19"]
 vision        = ["opencv-python-headless==5.0.0.93", "numpy==2.4.6"]                 # face framing, scene/motion helpers
 audio         = ["panns-inference==0.1.1", "torch==2.15.0", "numpy==2.4.6"]                  # PANNs sound events (laughter/applause/cheering)
 speaker       = ["speechbrain==1.1.2", "torch==2.15.0", "torchaudio==2.11.1", "python_speech_features==0.6", "opencv-python-headless==5.0.0.93", "numpy==2.4.6"]                # who-is-speaking following (ECAPA voices + faces)
@@ -23,7 +23,7 @@ livestream    = ["websocket-client==1.9.2"]
 upscaling     = ["opencv-contrib-python-headless==5.0.0.93"]  # CONFLICTS with opencv-python-headless (both provide cv2): install INSTEAD of the vision group, never together              # CPU super-resolution experiments (opt-in; not used by default)
 agents        = []                         # MCP + HTTP are stdlib: nothing to install
 ffmpeg        = ["imageio-ffmpeg>=0.4.9"]  # a bundled ffmpeg if you do not have one on PATH
-recommended   = ["yt-dlp[default]==2026.10.26", "streamlink", "faster-whisper==1.2.1", "opencv-python-headless==5.0.0.93", "numpy==2.4.6"]
+recommended   = ["yt-dlp[default]==2026.10.26", "streamlink", "faster-whisper==1.2.1", "av>=14,<19", "opencv-python-headless==5.0.0.93", "numpy==2.4.6"]
 dev           = ["pytest==9.2.0", "cryptography==50.0.2", "imageio-ffmpeg==0.8.1"]
 
 [project.scripts]
