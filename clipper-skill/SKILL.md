@@ -71,8 +71,14 @@ The user can ask for changes in plain words at any time. Map the request to ONE 
 | "add a headline" / "progress bar" / "zoom on the punchline" | `--hook "TEXT"` / `--progress` / `--zoom-at 12.5` |
 | "add sound effects" / "remove the sound effects" | `--sfx on` / `--sfx off` (a synthesised pop at the headline, a whoosh before each punch-in) |
 | "too many pauses" / "tighten it up" / "cut the dead air" | `--tighten on` (jump-cuts pauses over 0.8 s inside the clip; look at the result, then `--tighten off` to undo) |
+| "start with the best part" / "hook the viewer first" | `--cold-open auto` (payoff beat first, riser + hit, then rewind; picked from surprise words and the busiest picture; `--cold-open off` to undo) |
+| "it rambles" / "cut the boring middle" | `--skip 9-19` (clip seconds, snapped between words; `--skip off` restores) |
+| "keep the headline on" | `--headline-full on` |
 | "drop this clip" | `--drop` |
 Layouts still need the user's yes (section 4). Never apply a change the user did not ask for; if a request is ambiguous (which clip? how much?), ask one short question.
+
+## 5c. Watch it like a viewer (before you ask the user)
+`clipper attention JOB [N]` measures what a short-attention viewer gets: dead first second, 3 s stalls, long lulls, caption floods, low energy vs 13 working Shorts, and writes `review/attention/clip_NN.png` (frames every 0.25 s for 0-3 s, then every second, with SFX/zoom marks). OPEN the image and answer: what is this in 1 s? is there a reason to stay by 3 s? does something change every ~3 s? is the payoff worth it and does the clip end on it? Fix with `--cold-open auto`, `--skip A-B`, `--hook`, a different layout or style, then render and look again. You cannot hear: levels are measured, taste is the user's.
 
 ## 6. Rules
 - Completeness beats length: clips start on a complete thought and end after the payoff; throat-clearing ("Okay. Yeah.") is trimmed from the front.
