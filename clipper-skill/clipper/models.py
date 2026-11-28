@@ -89,15 +89,19 @@ def ensure(name, log=print):
     p.parent.mkdir(parents=True, exist_ok=True)
     part = p.with_name(p.name + ".part")
     log(f"downloading {name} ({e['size'] / 1e6:.1f} MB, licence: {e['license']})")
-    try:
-        _download(e["url"], part, e)
-        if not (part.stat().st_size == e["size"] and sha256_file(part) == e["sha256"]):
+    last = None
+    for url in [e["url"], *e.get("mirrors", [])]:  # same bytes, other host (a network may allow Hugging Face and not raw GitHub): the SHA-256 below proves it is the same file
+        try:
+            _download(url, part, e)
+            if part.stat().st_size == e["size"] and sha256_file(part) == e["sha256"]:
+                os.replace(part, p)  # atomic
+                return p
             part.unlink(missing_ok=True)
-            raise ModelUnavailable(f"{name}: downloaded file failed SHA-256 verification (upstream changed?)")
-        os.replace(part, p)  # atomic
-    except OSError as ex:
-        raise ModelUnavailable(f"{name}: {ex}")
-    return p
+            last = f"{name}: downloaded file from {url} failed SHA-256 verification (upstream changed?)"
+        except (OSError, ModelUnavailable) as ex:
+            last = f"{name}: {ex}"
+            part.unlink(missing_ok=True)
+    raise ModelUnavailable(last or f"{name}: no source")
 
 
 def ensure_group(prefix, log=print):

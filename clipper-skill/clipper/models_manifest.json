@@ -7,7 +7,10 @@
   "license": "MIT (OpenCV Zoo)",
   "version": "2023mar",
   "dest": "yunet.onnx",
-  "needed_for": "face detection / speaker following / framing"
+  "needed_for": "face detection / speaker following / framing",
+  "mirrors": [
+   "https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx"
+  ]
  },
  "panns_cnn14": {
   "url": "https://zenodo.org/record/3987831/files/Cnn14_mAP%3D0.431.pth?download=1",

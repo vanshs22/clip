@@ -405,6 +405,8 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
         extra += ["-stream_loop", "-1", "-i", mus["file"]]
     vf = vfilter(vinfo, layout, fx, ass, clip.get("zoom"), *((540, 960) if draft else (W, H)),
                  zooms=zooms, sharp=low, split=split, broll=broll, logo=logo, fade=dur if opts.get("fade") else None, lay=lay, emojis=emo, first_emoji=first_emoji, pip=pip)
+    if draft:  # previews do not need 60 fps: halve every per-frame cost (crop, scale, blur, captions) by dropping frames at the very start of the graph
+        vf = vf.replace("[0:v]", "[0:v]fps=30,", 1)
     sfx = []
     if clip.get("sfx") and info["audio"] and not draft:  # opt-in, sparing: see extras.sfx_events
         base = first_emoji + len(emo) + (1 if mus else 0)

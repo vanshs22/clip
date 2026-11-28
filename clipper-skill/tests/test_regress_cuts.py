@@ -725,3 +725,34 @@ def test_every_review_subcommand_parses_its_job_argument():
     for cmd, extra in (("stage", []), ("check", []), ("report", []), ("approve", ["clips"]), ("design", []), ("score", []), ("variants", ["1", "--headline", "x"]), ("split", ["1"]),
                        ("reel", []), ("retranscribe", ["1"]), ("music-swap", ["--claimed", "t"])):
         assert parser.parse_args([cmd, "JOBID", *extra]).job == "JOBID", cmd
+
+
+def test_model_download_falls_back_to_a_mirror_with_the_same_checksum(tmp_path, monkeypatch):
+    import hashlib
+    from clipper import models as M
+    data = b"onnx-bytes" * 10
+    entry = {"url": "https://blocked.example/m.onnx", "mirrors": ["https://mirror.example/m.onnx"], "sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "license": "MIT", "dest": "m.onnx"}
+    monkeypatch.setitem(M.MANIFEST, "m.onnx", entry)
+    monkeypatch.setattr(M, "dest", lambda n: tmp_path / n)
+    monkeypatch.setattr(M, "offline", lambda: False)
+    calls = []
+
+    def fake(url, part, e, tries=4, log=print):
+        calls.append(url)
+        if "blocked" in url:
+            raise M.ModelUnavailable("download failed after 4 tries: HTTP Error 403: Forbidden")
+        part.write_bytes(data)
+    monkeypatch.setattr(M, "_download", fake)
+    assert M.ensure("m.onnx", log=lambda *_: None).read_bytes() == data and calls == [entry["url"], entry["mirrors"][0]]
+    bad = {**entry, "sha256": "0" * 64}
+    monkeypatch.setitem(M.MANIFEST, "m2.onnx", bad)
+    (tmp_path / "m2.onnx").unlink(missing_ok=True)
+    with pytest.raises(M.ModelUnavailable):
+        M.ensure("m2.onnx", log=lambda *_: None)                       # a mirror serving different bytes is refused
+
+
+def test_webcam_advice_warns_when_a_strip_would_be_soft():
+    from clipper import webcam
+    a = webcam.advice([0.78, 0.13, 0.205, 0.235], 1920)
+    assert a["cam_source_px"] == 394 and a["split_upscale"] == 2.7 and "circle_facecam" in a["advice"]
+    assert "acceptable" in webcam.advice([0.0, 0.0, 0.8, 0.5], 1920)["advice"]

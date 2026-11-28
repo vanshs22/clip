@@ -106,3 +106,19 @@ def detect(src, info, n=10, width=640, detect_fn=None, grab=_grab):
         return None
     return {"box": [round(x0, 4), round(y0, 4), round(x1 - x0, 4), round(y1 - y0, 4)], "confidence": round(min(1.0, nf / len(frames)), 2), "hits": nf, "frames": len(frames),
             "face": [round(v, 4) for v in bx], "note": "a proposal: check the preview image before approving"}
+
+
+BIG_STRIP = ("split", "basecam", "half", "game_ui")   # layouts that stretch the webcam across the full 1080 px width
+
+
+def advice(box, src_width, out_w=1080):
+    """How sharp will the webcam look? A facecam in a game stream is a few hundred source pixels wide; a full-width strip enlarges it `split_upscale` times and it goes soft
+    (above ~1.8x it is visibly blurry on a phone). Overlay layouts keep it near native size. -> {"cam_source_px", "split_upscale", "advice"}"""
+    px = box[2] * src_width
+    up = out_w / max(1.0, px)
+    if up > 1.8:
+        tip = (f"the webcam is only {px:.0f} px wide in the source: a full-width strip enlarges it {up:.1f}x and it will look soft. Prefer circle_facecam or small_facecam "
+               f"(about {0.34 * out_w / px:.1f}x) or accept a softer face. More pixels do not exist: a bigger/sharper face needs the streamer's own facecam recording or a higher-resolution source.")
+    else:
+        tip = f"the webcam is {px:.0f} px wide: a full-width strip enlarges it {up:.1f}x, acceptable"
+    return {"cam_source_px": round(px), "split_upscale": round(up, 1), "advice": tip}

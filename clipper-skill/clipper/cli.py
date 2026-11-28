@@ -223,6 +223,8 @@ def cmd_layout(a):
                 sys.exit("no webcam found automatically (needs opencv + the face model, and a small face that stays in one place): give --cam x,y,w,h from the grid frame")
             boxes["cam"] = det["box"]
             print(f"auto webcam box {det['box']} (seen in {det['hits']}/{det['frames']} frames): check the preview before approving")
+            adv = webcam.advice(det["box"], src["info"]["width"])
+            print(("WARNING: " if adv["split_upscale"] > 1.8 and a.propose in webcam.BIG_STRIP else "note: ") + adv["advice"])
         pr = {"layout": a.propose, "regions": boxes or None, "pct": a.layout_pct, "swap": bool(a.swap) or None, "filler": str(Path(a.filler).resolve()) if a.filler else None, "reason": a.reason}
         if a.propose in LAY.LAYOUTS:
             miss = LAY.missing(a.propose, boxes, pr["filler"])
@@ -250,6 +252,8 @@ def cmd_layout(a):
     rec = LAY.recommend((plan.get("profile") or ""), src["info"]["width"] / max(1, src["info"]["height"]), 2 if c.get("split_auto") else None)
     from . import webcam
     cam = webcam.detect(src["path"], src["info"]) if src["info"]["width"] / max(1, src["info"]["height"]) > 9 / 16 + 0.01 else None
+    if cam:
+        cam.update(webcam.advice(cam["box"], src["info"]["width"]))
     print(json.dumps({"clip": a.clip, "current": c.get("layout"), "proposal": c.get("layout_proposal"), "grid_frame": grid, "recommended_by_local_rules": rec, "webcam_detected": cam,
                       "layouts": {k: {"needs": list(v[1]), "what": v[2]} for k, v in LAY.LAYOUTS.items()} | {"fill": {"needs": [], "what": "9:16 crop following the subject"}, "fit": {"needs": [], "what": "whole frame over a blurred backdrop"}},
                       "how": f"look at grid_frame (lines every 10%; labels are fractions of width/height), then: clipper layout {j.id} {a.clip} --propose NAME --cam x,y,w,h --game x,y,w,h --reason '...'"}, indent=1))
@@ -507,6 +511,26 @@ def cmd_reel(a):
     j = get(a)
     path, ids = flow.reel(j, a.out or j.p("export"), a.top, a.per, a.max)
     print(f"{path}  (from clips {ids}; each keeps its own music bed: show it to the user before posting)")
+
+
+def cmd_timings(a):
+    """Seconds per stage (latest run of each stage, from the job's JSON-lines log) and what that means for time-to-first-look."""
+    j = get(a)
+    log = j.p("run.log")
+    last = {}
+    for line in (log.read_text(errors="ignore").splitlines() if log.exists() else []):
+        try:
+            e = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if e.get("event") == "stage_done":
+            last[e["stage"]] = e.get("seconds", 0.0)
+    tot = 0.0
+    for st in J.STAGES:
+        if st in last:
+            tot += last[st]
+            print(f"{st:12s} {last[st]:8.1f} s")
+    print(f"{'total':12s} {tot:8.1f} s  ({tot / 60:.1f} min). Not included: the model's judging time, a download that was already cached, and stages re-run later.")
 
 
 def cmd_render(a):
@@ -853,6 +877,8 @@ def main(argv=None):
     s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--at", type=float), s.set_defaults(f=cmd_split)
     s = sp.add_parser("reel", help="highlight reel from the top rendered clips (best ~10 s of each)")
     s.add_argument("job"), s.add_argument("--top", type=int, default=6), s.add_argument("--per", type=float, default=10.0), s.add_argument("--max", type=float, default=75.0), s.add_argument("--out"), s.set_defaults(f=cmd_reel)
+    s = sp.add_parser("timings", help="seconds per stage of this job")
+    s.add_argument("job"), s.set_defaults(f=cmd_timings)
     s = sp.add_parser("render")
     s.add_argument("job"), s.add_argument("--draft", action=argparse.BooleanOptionalAction, default=None)
     s.set_defaults(f=cmd_render)
