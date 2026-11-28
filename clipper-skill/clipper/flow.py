@@ -198,3 +198,44 @@ def check(j, log=print):
     rec = {"passed": passed, "plan_sig": digest(plan["clips"]), "vision": vision, "clips": cards, "next": nxt}
     jsave(j.p("checks.json"), rec)
     return rec
+
+
+def reel(j, out, top=6, per=10.0, max_s=75.0):
+    """Highlight reel of the video: the best ~`per` seconds (around each clip's peak) of the top clips, in order of appearance in the source, joined into one vertical file.
+    Built from the FINISHED renders (captions, framing and audio exactly as reviewed). -> (path, [clip ids]). Each clip keeps its own music bed: say so when you show it."""
+    from . import render as R
+    from .util import ffmpeg, probe, run
+    plan, ren = jload(j.p("plan.json")), jload(j.p("render.json"), {}) or {}
+    files = ren.get("files", {})
+    best = sorted([c for c in plan["clips"] if not c.get("dropped") and files.get(str(c["id"]))], key=lambda c: -c.get("final_score", 0))[:top]
+    best.sort(key=lambda c: c["final_start"])
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    segs, total, ids = [], 0.0, []
+    for c in best:
+        f = files[str(c["id"])]
+        d = probe(f)["duration"]
+        n = min(per, d, max_s - total)
+        if n < 4:
+            break
+        mid = (c.get("peak", c["final_start"] + d / 2) - c["final_start"])
+        a = max(0.0, min(d - n, mid - n * 0.4))
+        seg = out / f"_reel_{c['id']:02d}.mp4"
+        r = run([ffmpeg(), "-y", "-v", "error", "-ss", f"{a:.2f}", "-i", f, "-t", f"{n:.2f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-c:a", "aac", "-ar", "48000", "-ac", "2", str(seg)], timeout=600)
+        if r.returncode == 0 and seg.exists():
+            segs.append(seg)
+            ids.append(c["id"])
+            total += n
+    if not segs:
+        raise SystemExit("no rendered clips to build a reel from: render first")
+    lst = out / "_reel.txt"
+    lst.write_text("".join(f"file '{s.resolve()}'\n" for s in segs))
+    final = out / "highlight_reel.mp4"
+    r = run([ffmpeg(), "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(final)], timeout=600)
+    for s_ in segs:
+        s_.unlink(missing_ok=True)
+    lst.unlink(missing_ok=True)
+    if r.returncode:
+        raise SystemExit(f"could not join the reel: {(r.stderr or '')[-200:]}")
+    jsave(out / "highlight_reel.json", {"clips": ids, "seconds": round(total, 1)})
+    return str(final), ids

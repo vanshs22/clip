@@ -31,6 +31,7 @@ RUBRIC = {
     "standalone": "true if it makes sense with no earlier context; false if it needs the previous minute.",
     "hook_type": "one of: " + ", ".join(HOOK_TYPES),
     "title": "<=100 chars, plain description of the moment (used for the file name and metadata).",
+    "hook_alt": "<=60 chars, optional: a DIFFERENT first-3-seconds headline for an A/B variant (`clipper variants JOB N --headline ...`).",
     "hook_text": "<=60 chars, a punchy on-screen headline for the first 3 seconds, in the clip's own language. Optional.",
     "reason": "<=200 chars: why this ranks where it does, citing evidence (words, chat, audio).",
     "flags": "any of: " + ", ".join(FLAGS),
@@ -154,7 +155,7 @@ def validate(sub, pk):
             continue
         it = {"key": ck, **{f: float(r[f]) for f in FIELDS}, **{f: r[f] for f in ("start_ok", "end_ok") if isinstance(r.get(f), bool)}, "standalone": r["standalone"] if isinstance(r.get("standalone"), bool) else True,
               "hook_type": r.get("hook_type") if r.get("hook_type") in HOOK_TYPES else "none"}
-        for f, n in (("title", 100), ("hook_text", 60), ("reason", 200)):
+        for f, n in (("title", 100), ("hook_text", 60), ("hook_alt", 60), ("reason", 200)):
             if r.get(f) is not None:
                 it[f] = re.sub(r"[\x00-\x1f]", " ", str(r[f]))[:n].strip()
         if isinstance(r.get("flags"), list):

@@ -153,7 +153,7 @@ def download_sections(url, windows, cookies, dest):
     for a, b, _ in windows:
         args += ["--download-sections", f"*{a:.1f}-{b:.1f}"]
     env = {**os.environ, **({"http_proxy": os.environ["HTTPS_PROXY"]} if os.environ.get("HTTPS_PROXY") else {})}  # yt-dlp hands the URL to ffmpeg, which reads http_proxy, not HTTPS_PROXY
-    r = _yt(cookies, "-f", "bv*[height<=1080]+ba/b[height<=1080]/b", "--merge-output-format", "mp4", "--force-keyframes-at-cuts", "--ffmpeg-location", ffmpeg(), "-N", "4",
+    r = _yt(cookies, "-f", ingest.H264_FIRST, "--merge-output-format", "mp4", "--force-keyframes-at-cuts", "--ffmpeg-location", ffmpeg(), "-N", "4",
             "-o", str(dest / "sec_%(section_start)s_%(section_end)s.%(ext)s"), *args, url, timeout=7200, env=env)
     out = []
     for w in windows:
@@ -205,7 +205,8 @@ def build_digest(url, dest, cookies, clips, profile="gaming"):
     d = float(info.get("duration") or 0)
     if d <= 0:
         raise SystemExit("lite scan needs a recorded video with a known duration (live streams: clipper watch)")
-    wins = pick_windows(words, tags, comments, info.get("heatmap"), d, max(4, int(clips) * 3), profile)
+    n = score.clip_count(d, clips)
+    wins = pick_windows(words, tags, comments, info.get("heatmap"), d, min(36, max(4, n * 3)), profile)
     if not wins:
         raise SystemExit("lite scan found no captions, timestamped comments or heatmap for this video: use the full download (drop --lite)")
     if os.environ.get("CLIPPER_LITE_DL", "full") == "sections":  # least bandwidth (needs a fast ffmpeg route to YouTube; slow through some proxies)

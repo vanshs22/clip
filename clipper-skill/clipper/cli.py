@@ -64,7 +64,7 @@ def cmd_run(a):
     from . import flow
     o = opts_of(a)
     o.pop("clips", None)
-    j, fr = flow.run_video(a.src, ROOT, clips=a.clips or 10, export_dir=a.export or None,
+    j, fr = flow.run_video(a.src, ROOT, clips=a.clips or 0, export_dir=a.export or None,
                            auto_polish=not a.no_polish, judge=not a.no_judge, **o)
     print(json.dumps({"job": j.id, **fr}, indent=1))
 
@@ -81,7 +81,7 @@ def cmd_watch(a):
 
 def cmd_judge(a):
     """Model-in-the-loop scoring. No provider call is made: the IDE model reads the packet and writes the submission."""
-    from . import judge as JG, ingest
+    from . import judge as JG, ingest, score as SC
     j = get(a)
     if not j.done("candidates"):
         sys.exit(f"no candidates yet: clipper process {j.opts['src']!r} --stop-after candidates")
@@ -140,7 +140,7 @@ def cmd_judge(a):
     src, cd = jload(j.p("source.json")), jload(j.p("candidates.json"))
     words = jload(j.p("transcript.json"))["words"]
     chat = ingest.load_chat(src["chat"]) if src.get("chat") else []
-    pk = JG.packet(words, cd["candidates"], int(j.opts.get("clips") or 10), j.id, chat, cd.get("profile"), jload(j.p("signals.json"), {}) or {})
+    pk = JG.packet(words, cd["candidates"], SC.clip_count(src.get("orig_duration") or src["info"]["duration"], j.opts.get("clips")), j.id, chat, cd.get("profile"), jload(j.p("signals.json"), {}) or {})
     jsave(pk_path, pk)
     # gaming/sports/event candidates and unreliable transcripts are judged WITH frames by default: the words are the weakest evidence there (use --no-frames to skip)
     want_frames = a.frames or (not a.no_frames and (cd.get("profile") in ("gaming", "sports") or any(c.get("kind") == "event" or c.get("frames_first") for c in pk["candidates"])))
@@ -476,6 +476,33 @@ def cmd_music(a):
             print(f"library {MU.home()} is empty: clipper music beds | clipper music add FILE --mood upbeat --license '...' --source URL")
 
 
+def cmd_retranscribe(a):
+    """Stronger Whisper on ONE clip's window (default model: medium). Captions come back automatically if the new text passes the reliability gate."""
+    j = get(a)
+    c = J.retranscribe_clip(j, a.clip, a.model)
+    print(f"clip {a.clip}: {len(c['text'].split())} words, transcript {'STILL UNRELIABLE: ' + '; '.join(c['transcript']['reasons']) if c['transcript']['unreliable'] else 'looks reliable'}  -> clipper render {j.id}")
+
+
+def cmd_variants(a):
+    """A/B version of a clip: a different hook headline and caption look (the judge's `hook_alt`, or --headline)."""
+    j = get(a)
+    v = J.add_variant(j, a.clip, a.headline, a.style)
+    print(f"clip {v['id']} = variant of {a.clip}: headline {v['headline']!r}, captions {v['caption']['style']} -> clipper render {j.id}")
+
+
+def cmd_split(a):
+    j = get(a)
+    p1, p2 = J.split_clip(j, a.clip, a.at)
+    print(f"clip {a.clip} split into {p1['id']} ({p1['final_end'] - p1['final_start']:.0f}s) and {p2['id']} ({p2['final_end'] - p2['final_start']:.0f}s) -> clipper render {j.id}")
+
+
+def cmd_reel(a):
+    from . import flow
+    j = get(a)
+    path, ids = flow.reel(j, a.out or j.p("export"), a.top, a.per, a.max)
+    print(f"{path}  (from clips {ids}; each keeps its own music bed: show it to the user before posting)")
+
+
 def cmd_render(a):
     j = get(a)
     if a.draft is not None:
@@ -710,7 +737,7 @@ def cmd_selftest(a):
 
 
 def add_common(s):
-    s.add_argument("--clips", type=int)
+    s.add_argument("--clips", type=int, help="how many clips (default: derived from the source length: ~1 per 5 minutes + 2, 3..40)")
     s.add_argument("--profile", choices=PROFILE_CHOICES, help="default: auto-detected from the content")
     s.add_argument("--style", choices=STYLE_CHOICES), s.add_argument("--style-file", help="JSON overrides for --style custom")
     s.add_argument("--model", help="light|balanced|quality|<whisper model>"), s.add_argument("--quality", choices=["draft", "normal", "high"])
@@ -810,6 +837,14 @@ def main(argv=None):
     s.add_argument("--license"), s.add_argument("--source"), s.add_argument("--attribution"), s.add_argument("--title"), s.set_defaults(f=cmd_music)
     s = sp.add_parser("score", help="composite score per clip (retention, cut/ending, captions/framing, audio, moment); writes scorecards/")
     s.add_argument("job"), s.set_defaults(f=cmd_score)
+    s = sp.add_parser("retranscribe", help="second pass with a stronger Whisper model on ONE clip's window (unreliable transcript, wrong names)")
+    s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--model", default="medium", help="light|balanced|quality|<whisper model id>"), s.set_defaults(f=cmd_retranscribe)
+    s = sp.add_parser("variants", help="A/B version of a clip: different hook headline + caption look")
+    s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--headline", required=True), s.add_argument("--style"), s.set_defaults(f=cmd_variants)
+    s = sp.add_parser("split", help="Part 1 / Part 2: split a long clip at the sentence end nearest --at seconds (default: middle)")
+    s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--at", type=float), s.set_defaults(f=cmd_split)
+    s = sp.add_parser("reel", help="highlight reel from the top rendered clips (best ~10 s of each)")
+    s.add_argument("job"), s.add_argument("--top", type=int, default=6), s.add_argument("--per", type=float, default=10.0), s.add_argument("--max", type=float, default=75.0), s.add_argument("--out"), s.set_defaults(f=cmd_reel)
     s = sp.add_parser("render")
     s.add_argument("job"), s.add_argument("--draft", action=argparse.BooleanOptionalAction, default=None)
     s.set_defaults(f=cmd_render)

@@ -651,3 +651,24 @@ def test_music_swap_after_a_claim_replaces_only_that_track_and_exports_notes(spo
     rep = list((j.p("export", "replacements")).glob("clip_*.mp4"))
     assert rep and all(pr(str(f))["height"] == 1920 for f in rep)
     assert util.jload(j.p("music_swaps.json"))[0]["claimed"] == claimed
+
+
+def test_highlight_reel_joins_the_best_part_of_rendered_clips(spoken, tmp_path, ff):
+    import json
+    from clipper import flow
+    d, v, ws = spoken
+    o = {"quality": {"preset": "ultrafast", "crf": 30}, "src_fp": "x"}
+    base = {"caption": {"style": "none", "scale": 1.0}, "layout": "fit", "focus_auto": [[[0, .5]]], "split_auto": None}
+    clips, files = [], {}
+    for i, (a, b) in enumerate(((2.0, 14.0), (14.0, 26.0)), 1):
+        c = {**base, "id": i, "final_start": a, "final_end": b, "final_score": .9 - i * .1, "peak": a + 5}
+        files[str(i)] = str(R.render_clip(v, c, tmp_path / "r", ws, probe(v), opts=o))
+        clips.append(c)
+    jd = tmp_path / "rj"
+    jd.mkdir()
+    (jd / "plan.json").write_text(json.dumps({"clips": clips}))
+    (jd / "render.json").write_text(json.dumps({"files": files}))
+    j = type("J", (), {"p": lambda self, *a: jd.joinpath(*a)})()
+    path, ids = flow.reel(j, tmp_path / "out", top=2, per=6.0)
+    i = probe(path)
+    assert ids == [1, 2] and (i["width"], i["height"]) == (1080, 1920) and i["audio"] and 10.5 < i["duration"] < 12.5

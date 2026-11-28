@@ -9,7 +9,7 @@ FAST_MIN_S = 900  # --fast only matters (and only applies) to sources longer tha
 STAGES = ["ingest", "transcribe", "signals", "candidates", "select", "speakers", "render", "qc"]
 ART = {"ingest": "source.json", "transcribe": "transcript.json", "signals": "signals.json", "candidates": "candidates.json",
        "select": "plan.json", "speakers": "speakers.json", "render": "render.json", "qc": "report.json"}
-DEFAULTS = {"clips": 10, "profile": "auto", "style": "auto", "model": "balanced", "chat": None, "cookies": None,
+DEFAULTS = {"clips": 0, "profile": "auto", "style": "auto", "model": "balanced", "chat": None, "cookies": None,
             "transcript": None, "fast": False, "chat_full": False, "draft": False, "upscale": "auto", "speakers": "auto",
             "quality": "normal", "live_events": None, "style_file": None, "logo": None, "fade": False, "platform": "universal", "review": False, "lite": False}
 # which options each stage's result depends on. Upstream stages are chained in automatically, so e.g. `clips` (select) invalidates
@@ -188,6 +188,90 @@ def _by_sentence(c, words, ops):
     c["final_start"], c["final_end"], c["final_words"] = p["final_start"], p["final_end"], p["final_words"]
 
 
+VARIANT_STYLES = ["hormozi", "mrbeast", "bold_pop", "tiktok", "gaming_bold", "karaoke"]
+
+
+def add_variant(j, cid, headline, style=None):
+    """A second version of one moment with a different hook headline and caption look, for A/B posting. It is a normal plan clip (own id, reviewed, rendered, exported) marked
+    `variant_of`. Variants are not re-created by a later re-judge: add them after the clips are final. -> the new clip."""
+    import copy
+    plan = jload(j.p("plan.json"))
+    c = next((c for c in plan["clips"] if c["id"] == cid), None)
+    if c is None:
+        raise SystemExit(f"no such clip {cid}")
+    nid = max(x["id"] for x in plan["clips"]) + 1
+    cur = (c.get("caption") or {}).get("style")
+    v = copy.deepcopy(c)
+    v.update(id=nid, key=f"{c.get('key')}_v{nid}", variant_of=cid, headline=str(headline)[:60], dropped=False, title=f"{c.get('title', '')} (variant)".strip())
+    v["caption"] = {**(v.get("caption") or {}), "style": style or next((x for x in VARIANT_STYLES if x != cur), VARIANT_STYLES[0])}
+    plan["clips"].append(v)
+    jsave(j.p("plan.json"), plan)
+    j.invalidate("render")
+    return v
+
+
+def split_clip(j, cid, at=None):
+    """Part 1 / Part 2: cut a long clip (>= 40 s) at the sentence end nearest `at` seconds (clip-relative; default: the middle), preferring a real pause, so part 1 ends on
+    a beat and part 2 starts on a thought. The original is dropped; the two parts are normal clips titled "(1/2)" and "(2/2)". -> (part1, part2)."""
+    import copy
+    from . import boundaries as B
+    plan, words = jload(j.p("plan.json")), jload(j.p("transcript.json"))["words"]
+    c = next((c for c in plan["clips"] if c["id"] == cid), None)
+    if c is None:
+        raise SystemExit(f"no such clip {cid}")
+    if c["final_end"] - c["final_start"] < 40:
+        raise SystemExit("a clip under 40 s is not worth splitting")
+    sents = B.sentences(words)
+    f0, f1 = c["final_words"]
+    k0, k1 = B._sent_of(sents, f0), B._sent_of(sents, f1)
+    target = c["final_start"] + (at if at is not None else (c["final_end"] - c["final_start"]) / 2)
+    def cost(k):
+        gap = words[sents[k + 1][0]]["s"] - words[sents[k][1]]["e"]
+        return abs(words[sents[k][1]]["e"] - target) - (3.0 if gap >= 0.5 else 0.0)
+    if k1 <= k0:
+        raise SystemExit("one sentence: nothing to split at")
+    k = min(range(k0, k1), key=cost)
+    nid = max(x["id"] for x in plan["clips"]) + 1
+    out = []
+    for n, (a, b) in enumerate(((sents[k0][0], sents[k][1]), (sents[k + 1][0], sents[k1][1])), 1):
+        p_ = B._pack(words, a, b, a, b)
+        v = copy.deepcopy(c)
+        v.update(id=nid + n - 1, key=f"{c.get('key')}_p{n}", part_of=cid, part=n, dropped=False, final_start=p_["final_start"], final_end=p_["final_end"], final_words=[a, b], text=p_["text"],
+                 title=f"{c.get('title', '')} ({n}/2)".strip(), headline=f"PART {n}", zooms=[], issues=B.validate(words, {**v, "final_words": [a, b], "final_start": p_["final_start"], "final_end": p_["final_end"]}))
+        v.pop("peak", None)
+        out.append(v)
+    c["dropped"] = True
+    plan["clips"] += out
+    jsave(j.p("plan.json"), plan)
+    j.invalidate("render")
+    return out
+
+
+def retranscribe_clip(j, cid, model="medium", pad=3.0):
+    """Second pass on ONE chosen clip with a stronger Whisper model (profile name or model id): the words inside the clip window (plus `pad` s) are replaced, the clip's
+    word range, text, issues and reliability are recomputed, and only that clip re-renders. Use it when a clip's transcript was flagged unreliable or captions need to be right."""
+    from . import boundaries as B, reliability
+    plan, tr = jload(j.p("plan.json")), jload(j.p("transcript.json"))
+    c = next((c for c in plan["clips"] if c["id"] == cid), None)
+    if c is None:
+        raise SystemExit(f"no such clip {cid}")
+    src = jload(j.p("source.json"))
+    a, b = max(0.0, c["final_start"] - pad), c["final_end"] + pad
+    new = T.transcribe_ranges(src["path"], [(a, b)], j.p("cache", "whisper2", re.sub(r"\W+", "_", model)), model)
+    words = sorted([w for w in tr["words"] if not (a <= w["s"] < b)] + new, key=lambda w: w["s"])
+    jsave(j.p("transcript.json"), {**tr, "words": words})
+    ids = [i for i, w in enumerate(words) if w["s"] >= c["final_start"] - 0.05 and w["e"] <= c["final_end"] + 0.05]
+    if ids:
+        c["final_words"] = [ids[0], ids[-1]]
+        c["text"] = " ".join(w["w"] for w in words[ids[0]:ids[-1] + 1])
+        c["issues"] = B.validate(words, c)
+    c["transcript"] = reliability.window_reliability(words, c["final_start"], c["final_end"])
+    c["caption"].pop("edits", None)  # word indices changed: old per-word edits no longer point at the same words
+    jsave(j.p("plan.json"), plan)
+    j.invalidate("render")
+    return c
+
+
 def edit_clip(j, cid, ops):
     """The single place clips are modified (CLI, MCP and critic auto-fixes all come here). Invalidates only the render."""
     from . import boundaries as B, extras
@@ -318,7 +402,7 @@ def _ingest(j, o):
     check_disk(j.dir, float(os.environ.get("CLIPPER_MIN_FREE_GB", 2)))
     if o.get("lite") and re.match(r"https?://", str(o["src"])):  # moments from captions/comments/heatmap, then ONLY those sections are downloaded
         from . import lite
-        dg = lite.build_digest(o["src"], j.p("media"), o["cookies"], int(o.get("clips") or 10))
+        dg = lite.build_digest(o["src"], j.p("media"), o["cookies"], int(o.get("clips") or 0))
         info = probe(dg["path"])
         jsave(j.p("source.json"), {"path": dg["path"], "info": info, "meta": dg["meta"], "viewer_clips": None, "chat": None, "fingerprint": file_fingerprint(dg["path"]), "heatmap": None,
                                    "sections": dg["sections"], "orig_duration": dg["meta"]["duration"], "url": o["src"]})
@@ -340,6 +424,25 @@ def _ingest(j, o):
 
 
 def _transcribe(j, o):
+    """Whisper, with the transcript-free signal passes running beside it (CLIPPER_OVERLAP=0 turns that off): wall time is the slower of the two, not the sum."""
+    th = None
+    if os.environ.get("CLIPPER_OVERLAP", "1") != "0" and not o.get("transcript") and not o.get("fast"):
+        import threading
+        def go():
+            try:
+                _heavy_signals(j)
+            except BaseException:  # the signals stage recomputes (and reports) if this failed
+                pass
+        th = threading.Thread(target=go, daemon=True)
+        th.start()
+    try:
+        _transcribe_inner(j, o)
+    finally:
+        if th:
+            th.join()
+
+
+def _transcribe_inner(j, o):
     src = jload(j.p("source.json"))
     m = src.get("meta") or {}
     prompt = T.vocab_prompt(m.get("title", ""), m.get("uploader") or m.get("channel") or "", T.chat_tokens(ingest.load_chat(src["chat"]) if src.get("chat") else []))
@@ -371,25 +474,43 @@ def _fast_ranges(src, o):
     from .util import percentile_rank
     sig = [S.box(percentile_rank(x), 20) for x in series if x and any(x)]
     comb = [sum(s[i] for s in sig) for i in range(int(d) + 1)] if sig else [0.0] * (int(d) + 1)
-    return T.pick_ranges(comb, d, max(10, 3 * int(o["clips"])))
+    return T.pick_ranges(comb, d, max(10, 3 * score.clip_count(d, o["clips"])))
+
+
+def _heavy_signals(j):
+    """The passes that need no transcript (loudness, motion+cuts, sound events, on-screen text), cached in cache/raw_signals.json. Called by the signals stage AND
+    started early beside Whisper (overlap) so the two no longer run one after the other."""
+    f = j.p("cache", "raw_signals.json")
+    got = jload(f)
+    if got:
+        return got
+    src = jload(j.p("source.json"))
+    d = src["info"]["duration"]
+    vid, has_a = bool(src["info"]["width"]), src["info"]["audio"]
+    grp, ocr_hits = {}, {}
+    with cf.ThreadPoolExecutor(5) as ex:  # independent ffmpeg/model passes over the same file: run side by side (wall time = the slowest, not the sum)
+        f_audio = ex.submit(S.audio_rms, src["path"], d) if has_a else None
+        f_vis = ex.submit(S.visual_pass, src["path"], d) if vid else None  # cuts + motion from a single decode
+        f_events = ex.submit(S.audio_events, src["path"], d, groups=grp) if has_a else None
+        f_ocr = ex.submit(S.ocr_series, src["path"], d, hits=ocr_hits) if vid else None
+        audio = [x + 90 for x in f_audio.result()] if f_audio else []
+        cutd, cuts, motion, detail = f_vis.result() if f_vis else ([], [], [], [])
+        events, ocr = (f_events.result() if f_events else []), (f_ocr.result() if f_ocr else [])
+    raw = {"audio": audio, "cutd": cutd, "cuts": cuts, "motion": motion, "detail": detail, "events": events, "ocr": ocr,
+           "groups": {g: [round(x, 3) for x in v] for g, v in grp.items()}, "ocr_hits": {str(k): v for k, v in ocr_hits.items()}}
+    tmp = Path(str(f) + ".tmp")
+    jsave(tmp, raw)
+    os.replace(tmp, f)  # a half-written cache must never be read as complete
+    return raw
 
 
 def _signals(j, o):
     src, words = jload(j.p("source.json")), jload(j.p("transcript.json"))["words"]
     d = src["info"]["duration"]
     chat = ingest.load_chat(src["chat"]) if src.get("chat") else []
-    vid = bool(src["info"]["width"])
-    has_a = src["info"]["audio"]
-    with cf.ThreadPoolExecutor(5) as ex:  # independent ffmpeg/model passes over the same file: run side by side (wall time = the slowest, not the sum)
-        f_audio = ex.submit(S.audio_rms, src["path"], d) if has_a else None
-        f_vis = ex.submit(S.visual_pass, src["path"], d) if vid else None  # cuts + motion from a single decode
-        grp, ocr_hits = {}, {}
-        f_events = ex.submit(S.audio_events, src["path"], d, 5, 48, grp) if has_a else None
-        f_ocr = ex.submit(S.ocr_series, src["path"], d, 5, ocr_hits) if vid else None
-        audio = [x + 90 for x in f_audio.result()] if f_audio else []
-        cutd, cuts, motion, detail = f_vis.result() if f_vis else ([], [], [], [])
-        visual = S.fuse_visual(motion, cutd) if f_vis else []
-        events, ocr = (f_events.result() if f_events else []), (f_ocr.result() if f_ocr else [])
+    raw = _heavy_signals(j)
+    audio, cuts, detail, events, ocr, grp, ocr_hits = raw["audio"], raw["cuts"], raw["detail"], raw["events"], raw["ocr"], raw["groups"], raw["ocr_hits"]
+    visual = S.fuse_visual(raw["motion"], raw["cutd"]) if raw["motion"] or raw["cutd"] else []
     shift = 0.0
     if chat and audio and chat_mod.load_align(src.get("chat")):  # Kick VOD chat: wall-clock stamps -> measure the real offset against the loudness bursts
         shift, _ = chat_mod.estimate_shift(chat, audio)
@@ -399,7 +520,7 @@ def _signals(j, o):
         chat_info["aligned_shift_s"] = shift
     sig = {"speech": S.text_series(words, d), "audio": audio, "visual": visual, "chat": chat_s, "heat": S.heat_series(src.get("heatmap"), d), "events": events, "ocr": ocr,
            "clips": S.clips_series(jload(src["viewer_clips"], []), d) if src.get("viewer_clips") else []}
-    jsave(j.p("signals.json"), {**sig, "event_groups": {g: [round(x, 3) for x in v] for g, v in grp.items()}, "ocr_hits": {str(k): v for k, v in ocr_hits.items()}, "cuts": cuts, "detail": detail, "chat_spikes": S.spikes(sig["chat"], min_abs=8) if chat else [], "chat_info": chat_info,
+    jsave(j.p("signals.json"), {**sig, "event_groups": grp, "ocr_hits": ocr_hits, "cuts": cuts, "detail": detail, "chat_spikes": S.spikes(sig["chat"], min_abs=8) if chat else [], "chat_info": chat_info,
                                 "models": [m for m, k in (("PANNs", "events"), ("RapidOCR", "ocr")) if any(sig[k])]})
 
 
@@ -410,7 +531,7 @@ def _candidates(j, o):
     prof = score.auto_profile(words, d, sig) if o["profile"] == "auto" else o["profile"]
     skip = set(os.environ.get("CLIPPER_EXCLUDE_SIGNALS", "").split(","))  # benchmarks labelled from viewer clips must not also use them as a signal (circular)
     series = {k: ([] if k in skip else sig.get(k, [])) for k in ("speech", "audio", "visual", "chat", "events", "ocr", "heat", "clips")}
-    cs = score.candidates(words, d, series, prof, n=min(120, max(40, int(o["clips"]) * 4)), cuts=sig.get("cuts"), reaction=sig.get("events"))
+    cs = score.candidates(words, d, series, prof, n=min(120, max(40, score.clip_count(d, o["clips"]) * 4)), cuts=sig.get("cuts"), reaction=sig.get("events"))
     if secs:  # lite digest: a candidate must stay inside one downloaded section
         from . import lite
         cs = lite.clamp_to_sections(cs, secs)
@@ -434,7 +555,7 @@ CARRY = ("captions_trust", "caption", "layout", "regions", "pct", "swap", "fille
 def _select(j, o):
     words, cd = jload(j.p("transcript.json"))["words"], jload(j.p("candidates.json"))
     cs, prof = cd["candidates"], cd.get("profile", o["profile"])
-    top, cost = judge.select(words, cs, o["clips"], judge.load(j.p("judgments.json")), reaction=(jload(j.p("signals.json"), {}) or {}).get("events"))
+    top, cost = judge.select(words, cs, score.clip_count((jload(j.p("source.json")).get("orig_duration") or jload(j.p("source.json"))["info"]["duration"]), o["clips"]), judge.load(j.p("judgments.json")), reaction=(jload(j.p("signals.json"), {}) or {}).get("events"))
     dur = jload(j.p("source.json"))["info"]["duration"]
     src_path = jload(j.p("source.json"))["path"]
     for c in top:  # transcripts can run past the media (rounding, a trimmed file): never plan beyond what exists

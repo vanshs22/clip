@@ -627,3 +627,57 @@ def test_events_timeline_reports_unusual_peaks_sounds_and_on_screen_words():
 def test_sound_groups_use_audioset_names():
     assert "Explosion" in S.SOUND_GROUPS["impact"] and "Machine gun" in S.SOUND_GROUPS["gunfire"] and "Tire squeal" in S.SOUND_GROUPS["vehicle"]
     assert S.OCR_WORDS.search("MISSION PASSED") and S.OCR_WORDS.search("you got WASTED")
+
+
+def test_retranscribe_replaces_only_the_clip_window_and_rechecks_reliability(tmp_path, monkeypatch):
+    import json
+    from clipper import job as J, transcribe as T
+    d = tmp_path / "j"
+    d.mkdir()
+    bad = [{"w": "ये", "s": 10 + i * .3, "e": 10.25 + i * .3, "p": .3, "lc": 1 if i == 3 else 0} for i in range(40)]
+    before, after = [{"w": "intro", "s": 1.0, "e": 1.4, "p": .9}], [{"w": "outro", "s": 40.0, "e": 40.4, "p": .9}]
+    (d / "transcript.json").write_text(json.dumps({"words": before + bad + after}))
+    (d / "source.json").write_text(json.dumps({"path": "x.mp4"}))
+    clip = {"id": 1, "final_start": 9.9, "final_end": 23.0, "final_words": [1, 40], "caption": {"style": None, "edits": {"text": {"2": "x"}}}, "text": "ये " * 40}
+    (d / "plan.json").write_text(json.dumps({"clips": [clip]}))
+    j = type("J", (), {"p": lambda self, *a: d.joinpath(*a), "invalidate": lambda self, s: None})()
+    good = [{"w": w, "s": 10 + i, "e": 10.8 + i, "p": .9} for i, w in enumerate("this is the real sentence that was said here today.".split())]
+    monkeypatch.setattr(T, "transcribe_ranges", lambda src, ranges, cache, model, **k: good)
+    c = J.retranscribe_clip(j, 1, "medium")
+    tr = json.loads((d / "transcript.json").read_text())["words"]
+    assert [w["w"] for w in tr if w["s"] < 5] == ["intro"] and [w["w"] for w in tr if w["s"] > 30] == ["outro"]      # outside the window: untouched
+    assert c["text"].startswith("this is the real") and not c["transcript"]["unreliable"] and "edits" not in c["caption"]
+
+
+# ------------------------------------------------------------ more outputs per video: count from length, variants, Part 1/2
+def test_clip_count_follows_length_and_respects_a_pinned_number():
+    assert [score.clip_count(d) for d in (120, 600, 1800, 6500, 90000)] == [3, 4, 8, 23, 40] and score.clip_count(6500, 5) == 5 and score.clip_count(6500, 0) == 23
+
+
+def _plan_job(tmp_path, clip, ws):
+    import json
+    d = tmp_path / "pj"
+    d.mkdir(parents=True)
+    (d / "transcript.json").write_text(json.dumps({"words": ws}))
+    (d / "plan.json").write_text(json.dumps({"clips": [clip]}))
+    return d, type("J", (), {"p": lambda self, *a: d.joinpath(*a), "invalidate": lambda self, s: None})()
+
+
+def test_split_makes_two_parts_at_a_sentence_end_and_variants_get_new_hook_and_style(tmp_path):
+    import json
+    from clipper import job as J
+    ws = words([f"This is sentence number {i} of the long story being told here." for i in range(12)], pause=0.7)
+    clip = {"id": 1, "key": "k1", "final_start": ws[0]["s"], "final_end": ws[-1]["e"] + .4, "final_words": [0, len(ws) - 1], "caption": {"style": "hormozi"}, "title": "Story", "zooms": [{"t": 3}]}
+    assert clip["final_end"] - clip["final_start"] >= 40
+    d, j = _plan_job(tmp_path, clip, ws)
+    p1, p2 = J.split_clip(j, 1)
+    plan = json.loads((d / "plan.json").read_text())["clips"]
+    assert plan[0]["dropped"] and p1["id"] == 2 and p2["id"] == 3 and p1["title"] == "Story (1/2)" and p2["headline"] == "PART 2"
+    assert p1["text"].rstrip().endswith("here.") and p2["text"].lstrip().startswith("This is sentence") and p1["final_end"] <= p2["final_start"] + 0.01
+    assert abs((p1["final_end"] - p1["final_start"]) - (p2["final_end"] - p2["final_start"])) < 12            # roughly halves
+    v = J.add_variant(j, 2, "WAIT FOR THE END")
+    assert v["variant_of"] == 2 and v["headline"] == "WAIT FOR THE END" and v["caption"]["style"] not in (None, "hormozi") and v["id"] == 4 and v["key"] != p1["key"]
+    short = {"id": 9, "key": "k9", "final_start": 0.0, "final_end": 20.0, "final_words": [0, 5], "caption": {}}
+    d2, j2 = _plan_job(tmp_path / "s", short, ws)
+    with pytest.raises(SystemExit, match="under 40 s"):
+        J.split_clip(j2, 9)

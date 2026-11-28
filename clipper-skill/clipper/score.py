@@ -52,6 +52,14 @@ OPEN_WEAK = re.compile(r"^(\W*)(um+|uh+|eh+|so|and|but|well|okay|yeah|like|anywa
                        r"pues|bueno|entonces|y|pero|porque|o sea|vale|ent[aã]o|e|mas|tipo|[eé]|alors|et|mais|donc|bon|ben|euh|also|und|aber|dann|weil|naja|[aä]h+|allora|e|ma|quindi|cio[eè]|boh)\b", re.I)
 
 
+def clip_count(duration, pinned=0):
+    """How many clips a source deserves. A pinned number (`--clips N`) is always respected. Otherwise it follows the length (more video, more moments): one clip per
+    ~5 minutes plus 2, between 3 and 40. A 108-minute stream gets 23; a 10-minute talk 4; a 3-minute clip 3."""
+    if pinned and int(pinned) > 0:
+        return int(pinned)
+    return max(3, min(40, int(duration // 300) + 2))
+
+
 def hook_score(text):
     """Local estimate of the first-3-seconds hook (the model's judgment replaces it in the final score): a direct question/claim/number/curiosity
     gap in the first sentence, a first sentence of a speakable length; penalised if the clip opens on a filler or a dangling conjunction.

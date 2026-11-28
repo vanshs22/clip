@@ -29,6 +29,10 @@ def _merged(dest):
     return next((p for p in sorted(Path(dest).glob("source.*")) if p.suffix in LOCAL and not re.search(r"\.f[\w-]+\.\w+$", p.name)), None)
 
 
+# H.264 first: AV1/VP9 decode in software and every later stage decodes the file again (AV1 roughly doubled processing time in other clippers' measurements)
+H264_FIRST = "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b"
+
+
 def ytdlp():
     """-> the command that runs yt-dlp: the `yt-dlp` executable if it is on PATH, else `python -m yt_dlp` when the package is importable (a pip --target or
     virtualenv install without its scripts on PATH), else None."""
@@ -88,7 +92,7 @@ def download(src, dest, cookies=None):
     have = _merged(dest)
     if have:
         return have  # resume: never download twice
-    r = run([*(ytdlp() or ["yt-dlp"]), "-f", "bv*[height<=1080]+ba/b[height<=1080]/b", "--merge-output-format", "mp4", "-N", "4", "--ffmpeg-location", ffmpeg(), *YT,
+    r = run([*(ytdlp() or ["yt-dlp"]), "-f", H264_FIRST, "--merge-output-format", "mp4", "-N", "4", "--ffmpeg-location", ffmpeg(), *YT,
              "--write-subs", "--sub-langs", "live_chat", "-o", str(dest / "source.%(ext)s"),
              *_cookies(cookies), "--", src], timeout=7200)
     out = _merged(dest)
