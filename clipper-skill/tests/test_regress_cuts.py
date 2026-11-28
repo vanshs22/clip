@@ -756,3 +756,35 @@ def test_webcam_advice_warns_when_a_strip_would_be_soft():
     a = webcam.advice([0.78, 0.13, 0.205, 0.235], 1920)
     assert a["cam_source_px"] == 394 and a["split_upscale"] == 2.7 and "circle_facecam" in a["advice"]
     assert "acceptable" in webcam.advice([0.0, 0.0, 0.8, 0.5], 1920)["advice"]
+
+
+def test_dead_air_is_not_blocked_when_jump_cuts_remove_the_pause():
+    """--tighten cuts pauses over 0.8 s out of the render, so a 4 s source gap must not stay a blocker."""
+    ws = words([("Hello there my friend.", 4.0), "Now the point comes."])
+    clip = B.refine(ws, 0, len(ws) - 1, min_s=0)
+    assert "dead_air" in B.validate(ws, dict(clip), min_s=0)
+    assert "dead_air" not in B.validate(ws, {**clip, "tighten": True}, min_s=0)
+
+
+def test_headline_clears_the_round_webcam_overlay():
+    """The overlay webcam sits top-right down to ~y=480 of 1920; the default headline margin (260) put the red box over the face."""
+    from clipper import captions
+    st = captions.style("bold_pop", None) if False else None
+    ass = captions.build([], 0.0, captions.style("bold_pop", None), hook="G63 stolen", hook_y=540)
+    line = [l for l in ass.splitlines() if ",Hook," in l][0]
+    assert line.split(",Hook,,")[1].startswith("0,0,540,")
+
+
+def test_devanagari_headline_uses_a_font_that_shapes_it():
+    from clipper import captions
+    ass = captions.build([], 0.0, captions.style("bold_pop", None), hook="पुलिस को पता")
+    assert "\\b1\\fnNoto Sans Devanagari" in [l for l in ass.splitlines() if ",Hook," in l][0]
+
+
+def test_subtitle_filters_use_complex_shaping():
+    """ffmpeg's default (simple) shaper puts the Devanagari vowel sign i on the wrong side ("पुलिस" -> "पुलसि"); every ASS burn-in must ask for complex shaping."""
+    import pathlib
+    for f in ("render.py", "cli.py", "stylepreview.py"):
+        src = (pathlib.Path(__file__).resolve().parents[1] / "clipper" / f).read_text()
+        assert "subtitles=" not in src.replace("'subtitles'", ""), f
+        assert "shaping=complex" in src, f

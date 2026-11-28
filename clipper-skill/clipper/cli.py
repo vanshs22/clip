@@ -743,7 +743,7 @@ def cmd_styles(a):
     pngs = []
     for n in names:
         (work / f"{n}.ass").write_text(captions.build(words, 0.0, n), encoding="utf-8")
-        r = run([ffmpeg(), "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x2b4a6f:s=1080x1920:d=2", "-vf", f"subtitles={n}.ass:fontsdir=fonts", "-ss", "1.0", "-frames:v", "1", f"{n}.png"], cwd=work)
+        r = run([ffmpeg(), "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x2b4a6f:s=1080x1920:d=2", "-vf", f"ass={n}.ass:fontsdir=fonts:shaping=complex", "-ss", "1.0", "-frames:v", "1", f"{n}.png"], cwd=work)
         if r.returncode:
             print(f"{n}: preview failed: {r.stderr[-200:]}")
         else:

@@ -133,7 +133,7 @@ def cut(x, R_):
                    "If you cannot name what each ten seconds adds, cut them.", target="selection")
         elif d > 60:
             R_.add(c, "minor", "long", f"{d:.0f}s runs past a minute", f"duration {d:.1f}s", "<= 60s", "tighten if the payoff allows", "Tighter plays better.")
-        gaps = [(ws[i]["e"], ws[i + 1]["s"]) for i in range(len(ws) - 1) if ws[i + 1]["s"] - ws[i]["e"] > 2.5]
+        gaps = [(ws[i]["e"], ws[i + 1]["s"]) for i in range(len(ws) - 1) if ws[i + 1]["s"] - ws[i]["e"] > 2.5 and not c.get("tighten")]
         for a, b in gaps[:2]:
             rel = (a - c["final_start"]) / d
             ed = {"start_shift": round(b - 0.15 - c["final_start"], 2)} if rel < .35 else {"end_shift": round(a + 0.4 - c["final_end"], 2)} if rel > .65 else None

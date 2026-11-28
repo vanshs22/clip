@@ -224,7 +224,7 @@ def validate(words, clip, min_s=MIN_S, max_s=MAX_S, sents=None):
     if d < min_s - 4 and not (f1 >= len(words) - 1 and END.search(last["w"])):  # a complete thought at the very end of the media cannot be longer
         issues.append("too_short")
     gaps = [max(0.0, words[i + 1]["s"] - words[i]["e"]) for i in range(f0, f1)]
-    if gaps and max(gaps) > 3.0:
+    if gaps and max(gaps) > 3.0 and not clip.get("tighten"):  # jump-cut tightening removes the pause from the render
         issues.append("dead_air")
     if f0 < len(words) and (_first(words, f0) in DEPENDENT or first["w"][:1].islower()) and f0 > 0 and first["s"] - words[f0 - 1]["e"] < 2.0:
         issues.append("missing_setup")

@@ -421,7 +421,7 @@ def test_crop_expression_changes_only_at_cuts_and_zoom_never_crosses_a_cut():
 def test_filtergraph_uses_bundled_fonts_dir_and_overlays_in_order():
     info = {"width": 1280, "height": 720, "fps": 25, "audio": True}
     vf = R.vfilter(info, "fill", "0.5", "c.ass", None, logo={"file": "l.png", "pos": "tr"}, fade=10.0)
-    assert "subtitles=c.ass:fontsdir=fonts" in vf and vf.index("overlay") < vf.index("subtitles") and "fade=t=in" in vf
+    assert "ass=c.ass:fontsdir=fonts:shaping=complex" in vf and vf.index("overlay") < vf.index("ass=c.ass") and "fade=t=in" in vf
 
 
 def test_encoder_selection_uses_a_real_test_encode_and_falls_back(monkeypatch):

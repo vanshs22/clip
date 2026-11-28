@@ -157,7 +157,7 @@ def vfilter(info, layout, fx, ass, zoom, w=W, h=H, zooms=(), sharp=False, split=
         base += (f";[{first_emoji + i}:v]format=rgba,setpts=PTS-STARTPTS+{t0:.2f}/TB,scale=w='trunc({sz}*min(1,0.5+(t-{t0:.2f})/0.15)/2)*2':h=-2:eval=frame[em{i}];"
                  f"[{cur}][em{i}]overlay=x=(W-w)/2:y={int(e['y'] * f)}+({sz}-h)/2:enable='between(t,{t0:.2f},{t0 + e['dur']:.2f})':eval=frame[eo{i}]")
         cur = f"eo{i}"
-    base += f";[{cur}]{'subtitles=' + ass + ':fontsdir=fonts' if ass else 'null'}"
+    base += f";[{cur}]{'ass=' + ass + ':fontsdir=fonts:shaping=complex' if ass else 'null'}"
     if fade:  # soft video fade in/out (opt-in)
         base += f",fade=t=in:st=0:d=0.12,fade=t=out:st={max(0.0, fade - 0.12):.2f}:d=0.12"
     return base + "[v]"
@@ -344,7 +344,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
     if (sty != "none" and cw) or hook or clip.get("progress") or card:
         cw = cw if sty != "none" else []
         st = captions.style(sty if sty != "none" else "bold_pop", sfile)
-        txt = captions.build(cw, s, st, cap.get("scale", 1.0), y_offset=int(cap.get("y", 0)), safe=(platforms.get(opts.get("platform"))["safe"]), speaker_at=_speaker_lookup(spk), hook=hook, progress=dur if clip.get("progress") else None, cap=cap, card=card)
+        txt = captions.build(cw, s, st, cap.get("scale", 1.0), y_offset=int(cap.get("y", 0)), safe=(platforms.get(opts.get("platform"))["safe"]), speaker_at=_speaker_lookup(spk), hook=hook, hook_y=(540 if layout in ("small_facecam", "circle_facecam", "dual_facecam") else None), progress=dur if clip.get("progress") else None, cap=cap, card=card)
         if sty != "none":
             emo = [dict(x, y=captions.emoji_y(st, cap.get("scale", 1.0))) for x in captions.emoji_events(cw, s, st, cap, dur)]
         (out_dir / f"clip_{clip['id']:02d}.ass").write_text(txt, encoding="utf-8")

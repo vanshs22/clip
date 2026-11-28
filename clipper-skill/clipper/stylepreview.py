@@ -45,7 +45,7 @@ def sheet(j, c, words, out_png, names=None, cols=4):
     tiles = []
     for n in names:
         (d / f"{n}.ass").write_text(CAP.build(cw, c["final_start"], n, safe=safe), encoding="utf-8")
-        r = run([ffmpeg(), "-y", "-v", "error", "-i", str(base), "-vf", f"subtitles={n}.ass:fontsdir=fonts", "-ss", f"{t:.2f}", "-frames:v", "1", f"{n}.png"], cwd=d)
+        r = run([ffmpeg(), "-y", "-v", "error", "-i", str(base), "-vf", f"ass={n}.ass:fontsdir=fonts:shaping=complex", "-ss", f"{t:.2f}", "-frames:v", "1", f"{n}.png"], cwd=d)
         if r.returncode == 0 and (d / f"{n}.png").exists():
             tiles.append((n, d / f"{n}.png"))
     if not tiles:
