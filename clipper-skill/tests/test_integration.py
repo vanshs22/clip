@@ -672,3 +672,15 @@ def test_highlight_reel_joins_the_best_part_of_rendered_clips(spoken, tmp_path, 
     path, ids = flow.reel(j, tmp_path / "out", top=2, per=6.0)
     i = probe(path)
     assert ids == [1, 2] and (i["width"], i["height"]) == (1080, 1920) and i["audio"] and 10.5 < i["duration"] < 12.5
+
+
+def test_multi_region_layout_has_no_black_first_frame_when_the_source_starts_late(spoken, tmp_path, ff):
+    """Found by looking at a real split-layout preview: black canvas frame 0 + a source whose first frame is stamped after 0 = a black flash on every layout."""
+    import subprocess
+    from PIL import Image, ImageStat
+    from clipper.util import ffmpeg
+    d, v, ws = spoken
+    late = tmp_path / "late.mp4"
+    subprocess.run([ffmpeg(), "-y", "-v", "error", "-itsoffset", "0.05", "-i", str(v), "-c", "copy", str(late)], check=True)
+    out = R.preview_frame(str(late), probe(str(late)), 3.0, "split", tmp_path / "p.png", lay={"regions": {"cam": [.0, .0, .3, .4], "game": [.3, 0, .6, 1]}, "pct": None, "swap": None})
+    assert out and ImageStat.Stat(Image.open(out).convert("L")).mean[0] > 5

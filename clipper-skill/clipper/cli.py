@@ -37,7 +37,7 @@ def load_config():
 
 from .platforms import CHOICES as PLATFORM_CHOICES
 COMMON = ("clips", "profile", "style", "model", "chat", "cookies", "transcript", "draft", "upscale", "speakers",
-          "quality", "style_file", "logo", "fade", "fast", "chat_full", "platform", "review", "lite")
+          "quality", "style_file", "logo", "fade", "fast", "chat_full", "platform", "review", "lite", "transcript_source")
 
 
 def opts_of(a):
@@ -333,7 +333,13 @@ def cmd_report(a):
     print(f"virality is an ESTIMATE (judge 55%, evidence 20%, audience 10%, completeness 15%); advance = score >= {a.min_virality}, judged, no boundary defect\n")
     for r in rows:
         c = by[r["id"]]
-        print(f"{'ADVANCE' if r['advance'] else 'hold   '} clip {r['id']:>2}  virality {r['virality']:>3}  {hms(r['start'])}-{hms(r['end'])} ({r['end'] - r['start']:.0f}s)  {r['title'][:70]}")
+        secs = (jload(j.p("source.json"), {}) or {}).get("sections")
+        orig = ""
+        if secs:  # lite digest: show where in the ORIGINAL video this is
+            from . import lite
+            o0 = lite.to_orig(secs, r["start"] + 0.5)
+            orig = f"  [source {hms(o0)}]" if o0 is not None else ""
+        print(f"{'ADVANCE' if r['advance'] else 'hold   '} clip {r['id']:>2}  virality {r['virality']:>3}  {hms(r['start'])}-{hms(r['end'])} ({r['end'] - r['start']:.0f}s){orig}  {r['title'][:70]}")
         print(f"          hook: {(c.get('hook_text') or '')[:60]!r}  boundary_quality={c.get('boundary_quality')} issues={c.get('issues') or 'none'} edges={c.get('edge_flags') or 'ok'}")
         print(f"          parts={r['parts']}" + (f"  why: {'; '.join(r['why'])}" if r["why"] else "") + (f"  BLOCKED BY: {r['blocked_by']}" if r["blocked_by"] else ""))
         print(f"          \"{c['text'][:160]}\"")
@@ -741,7 +747,7 @@ def add_common(s):
     s.add_argument("--profile", choices=PROFILE_CHOICES, help="default: auto-detected from the content")
     s.add_argument("--style", choices=STYLE_CHOICES), s.add_argument("--style-file", help="JSON overrides for --style custom")
     s.add_argument("--model", help="light|balanced|quality|<whisper model>"), s.add_argument("--quality", choices=["draft", "normal", "high"])
-    s.add_argument("--chat"), s.add_argument("--cookies"), s.add_argument("--transcript"), s.add_argument("--logo"), s.add_argument("--fade", action="store_true"), s.add_argument("--lite", action="store_true", help="pick moments from captions/comments/heatmap WITHOUT downloading the video, then download only those sections (long videos: minutes, not an hour)"), s.add_argument("--review", action="store_true", help="REVIEW MODE: the user approves clips, design, captions and the final video in order; nothing is exported before that"), s.add_argument("--platform", choices=PLATFORM_CHOICES, help="caption safe zone + length warning: universal (default) | tiktok | shorts | reels | none")
+    s.add_argument("--chat"), s.add_argument("--cookies"), s.add_argument("--transcript"), s.add_argument("--logo"), s.add_argument("--fade", action="store_true"), s.add_argument("--transcript-source", choices=["auto", "whisper", "captions"], help="auto (default): YouTube captions for non-English videos in --lite mode, Whisper otherwise"), s.add_argument("--lite", action="store_true", help="pick moments from captions/comments/heatmap WITHOUT downloading the video, then download only those sections (long videos: minutes, not an hour)"), s.add_argument("--review", action="store_true", help="REVIEW MODE: the user approves clips, design, captions and the final video in order; nothing is exported before that"), s.add_argument("--platform", choices=PLATFORM_CHOICES, help="caption safe zone + length warning: universal (default) | tiktok | shorts | reels | none")
     s.add_argument("--draft", action="store_true"), s.add_argument("--speakers", choices=["auto", "off"])
     s.add_argument("--upscale", choices=["auto", "ai", "off"], help="auto: lanczos+sharpen (default). ai: Real-ESRGAN, opt-in, LOOK at a frame: the default model cartoonises faces")
     s.add_argument("--fast", action="store_true", help="long sources (>15 min): transcribe only the windows loudness/chat/motion point at (about 3x --clips windows) instead of everything")
@@ -815,12 +821,14 @@ def main(argv=None):
     s.set_defaults(f=cmd_edit)
     s = sp.add_parser("report", help="step 1 of review mode: clips with virality estimate, quality, reasons")
     s.add_argument("job"), s.add_argument("--min-virality", type=int, default=65), s.set_defaults(f=cmd_report)
-    s = sp.add_parser("stage", help="review mode: which step needs the user's approval next"), s.add_argument("job"), s.set_defaults(f=cmd_stage)
+    s = sp.add_parser("stage", help="review mode: which step needs the user's approval next")
+    s.add_argument("job"), s.set_defaults(f=cmd_stage)
     s = sp.add_parser("approve", help="record the user's yes for ONE step (clips | design | captions | final); only after they said yes")
     s.add_argument("job"), s.add_argument("step", choices=["clips", "design", "captions", "final"]), s.add_argument("--ids", help="clips only: comma-separated clip ids to keep (default: those that advance)")
     s.add_argument("--min-virality", type=int, default=65), s.add_argument("--note"), s.add_argument("--override-check", action="store_true", help="approve although the self-check did not pass (the user was told why)")
     s.set_defaults(f=cmd_approve)
-    s = sp.add_parser("check", help="the model's own review (render, critics, fixes, scorecards) that must pass before the user is asked to approve design/final"), s.add_argument("job"), s.set_defaults(f=cmd_check)
+    s = sp.add_parser("check", help="the model's own review (render, critics, fixes, scorecards) that must pass before the user is asked to approve design/final")
+    s.add_argument("job"), s.set_defaults(f=cmd_check)
     s = sp.add_parser("design", help="place zooms, pushes, jump cuts, sfx and music per clip (with reasons); --set FILE to rewrite one clip's design")
     s.add_argument("job"), s.add_argument("clip", type=int, nargs="?"), s.add_argument("--set", metavar="FILE"), s.add_argument("--no-music", action="store_true"), s.add_argument("--music-file"), s.add_argument("--music-title", help="use this library track (title as in `clipper music list`) instead of the top pick")
     s.set_defaults(f=cmd_design)

@@ -681,3 +681,47 @@ def test_split_makes_two_parts_at_a_sentence_end_and_variants_get_new_hook_and_s
     d2, j2 = _plan_job(tmp_path / "s", short, ws)
     with pytest.raises(SystemExit, match="under 40 s"):
         J.split_clip(j2, 9)
+
+
+def test_reliability_catches_broken_characters_and_two_word_loops():
+    from clipper import reliability as RL
+    broken = [{"w": "आप" if i % 6 else "आ�", "s": i * .5, "e": i * .5 + .4, "p": .8} for i in range(30)]
+    assert any("broken" in r for r in RL.window_reliability(broken, 0, 15)["reasons"])
+    loop = [{"w": w, "s": i * .5, "e": i * .5 + .4, "p": .8} for i, w in enumerate(("पुलिस समने " * 5 + "अब आगे चलते हैं यहाँ से").split())]
+    assert any("two-word" in r for r in RL.window_reliability(loop, 0, 12)["reasons"])
+
+
+def test_caption_words_are_remapped_into_the_digest_clock():
+    from clipper import lite
+    secs = [{"i": 0, "o_start": 100.0, "o_end": 130.0, "d_start": 0.0, "d_end": 30.0}, {"i": 1, "o_start": 500.0, "o_end": 520.0, "d_start": 30.0, "d_end": 50.0}]
+    ws = [{"w": "a", "s": 99.0, "e": 99.4}, {"w": "b", "s": 105.0, "e": 105.5}, {"w": "c", "s": 510.0, "e": 510.4}, {"w": "d", "s": 300.0, "e": 300.4}]
+    out = lite.remap_words(ws, secs)
+    assert [(w["w"], w["s"]) for w in out] == [("b", 5.0), ("c", 40.0)] and all(w["src"] == "yt" for w in out)
+
+
+def cli_parser():
+    """The real argparse parser the CLI builds (main() is interrupted at parse time and hands it over)."""
+    import argparse
+    from clipper import cli
+    captured = {}
+    real = argparse.ArgumentParser.parse_args
+
+    def grab(self, args=None, namespace=None):
+        captured["p"] = self
+        raise KeyboardInterrupt
+    argparse.ArgumentParser.parse_args = grab
+    try:
+        cli.main()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        argparse.ArgumentParser.parse_args = real
+    return captured["p"]
+
+
+def test_every_review_subcommand_parses_its_job_argument():
+    """Found with the real CLI: `stage` and `check` were built by a tuple assignment, so they had no `job` argument and `report` had two."""
+    parser = cli_parser()
+    for cmd, extra in (("stage", []), ("check", []), ("report", []), ("approve", ["clips"]), ("design", []), ("score", []), ("variants", ["1", "--headline", "x"]), ("split", ["1"]),
+                       ("reel", []), ("retranscribe", ["1"]), ("music-swap", ["--claimed", "t"])):
+        assert parser.parse_args([cmd, "JOBID", *extra]).job == "JOBID", cmd

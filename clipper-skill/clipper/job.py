@@ -11,11 +11,11 @@ ART = {"ingest": "source.json", "transcribe": "transcript.json", "signals": "sig
        "select": "plan.json", "speakers": "speakers.json", "render": "render.json", "qc": "report.json"}
 DEFAULTS = {"clips": 0, "profile": "auto", "style": "auto", "model": "balanced", "chat": None, "cookies": None,
             "transcript": None, "fast": False, "chat_full": False, "draft": False, "upscale": "auto", "speakers": "auto",
-            "quality": "normal", "live_events": None, "style_file": None, "logo": None, "fade": False, "platform": "universal", "review": False, "lite": False}
+            "quality": "normal", "live_events": None, "style_file": None, "logo": None, "fade": False, "platform": "universal", "review": False, "lite": False, "transcript_source": "auto"}
 # which options each stage's result depends on. Upstream stages are chained in automatically, so e.g. `clips` (select) invalidates
 # select/speakers?/render/qc but never ingest/transcribe/signals/candidates; `style` is only consulted at render time.
 STAGE_OPTS = {
-    "ingest": ("cookies", "chat_full", "lite"), "transcribe": ("model", "transcript", "fast"), "signals": ("chat",),
+    "ingest": ("cookies", "chat_full", "lite"), "transcribe": ("model", "transcript", "fast", "transcript_source"), "signals": ("chat",),
     "candidates": ("profile", "live_events"),
     "select": ("clips", "upscale"),
     "speakers": ("speakers",), "render": ("draft", "style", "style_file", "logo", "fade", "quality", "upscale", "platform"), "qc": ("draft",),
@@ -405,7 +405,8 @@ def _ingest(j, o):
         dg = lite.build_digest(o["src"], j.p("media"), o["cookies"], int(o.get("clips") or 0))
         info = probe(dg["path"])
         jsave(j.p("source.json"), {"path": dg["path"], "info": info, "meta": dg["meta"], "viewer_clips": None, "chat": None, "fingerprint": file_fingerprint(dg["path"]), "heatmap": None,
-                                   "sections": dg["sections"], "orig_duration": dg["meta"]["duration"], "url": o["src"]})
+                                   "sections": dg["sections"], "orig_duration": dg["meta"]["duration"], "url": o["src"],
+                                   "captions_words": dg.get("captions_words"), "captions_lang": dg.get("captions_lang")})
         return
     meta = ingest.inspect(o["src"], o["cookies"])
     if meta["state"] == "live":
@@ -446,8 +447,13 @@ def _transcribe_inner(j, o):
     src = jload(j.p("source.json"))
     m = src.get("meta") or {}
     prompt = T.vocab_prompt(m.get("title", ""), m.get("uploader") or m.get("channel") or "", T.chat_tokens(ingest.load_chat(src["chat"]) if src.get("chat") else []))
+    mode = o.get("transcript_source", "auto")
+    use_caps = src.get("captions_words") and not o["transcript"] and (mode == "captions" or (mode == "auto" and not str(src.get("captions_lang") or "en").startswith("en")))
     if o["transcript"]:
         words = T.from_file(o["transcript"])
+    elif use_caps:  # non-English video with YouTube captions: they beat Whisper `small` (Hindi: Whisper dropped half the speech and garbled the rest); no Whisper pass at all
+        words = jload(src["captions_words"], [])
+        note_skipped("Whisper", f"used YouTube's {src['captions_lang']} captions as the transcript (rough punctuation-free ASR; word ends estimated; cuts are still verified in the audio). `--transcript-source whisper` overrides")
     else:
         try:
             if o.get("fast") and src["info"]["duration"] > FAST_MIN_S:  # opt-in: only transcribe the windows the cheap signals (audio, chat, motion) point at

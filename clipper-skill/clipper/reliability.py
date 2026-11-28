@@ -7,6 +7,7 @@ NORM = re.compile(r"[^\w]+", re.U)
 MAX_WPS = 5.5          # sustained speech above this is not a person (fast speakers peak near 4-5 words/s)
 MIN_MEAN_P = 0.45      # mean word probability below this: the recogniser was guessing
 MAX_REPEAT = 0.25      # share of words equal to the word before them
+MAX_BROKEN = 0.04      # share of words containing U+FFFD
 MIN_DISTINCT = 0.35    # distinct words / words, on windows of 20+ words
 DEVA = re.compile(r"[ऀ-ॿ]")
 
@@ -27,9 +28,16 @@ def window_reliability(words, t0, t1):
     mean_p = sum(w.get("p", 1.0) for w in ws) / n
     wps = n / max(1.0, t1 - t0)
     loops = sum(1 for w in ws if w.get("lc"))
+    broken = sum(1 for w in ws if "\ufffd" in w["w"]) / n            # byte-level tokens cut in half by the decoder print as U+FFFD: the recogniser lost the word
+    bigrams = [(toks[i], toks[i + 1]) for i in range(n - 1)]
+    bigram_rep = max((bigrams.count(b) for b in set(bigrams)), default=0)  # "पुलिस समने पुलिस समने पुलिस समने": a two-word loop the single-word check misses
     why = []
     if loops:
         why.append(f"{loops} recogniser loop(s) were cut from this stretch")
+    if broken > MAX_BROKEN:
+        why.append(f"{broken:.0%} of the words are broken characters (U+FFFD)")
+    if n >= 12 and bigram_rep >= 4:
+        why.append(f"a two-word phrase repeats {bigram_rep} times")
     if rep > MAX_REPEAT:
         why.append(f"{rep:.0%} of words repeat the word before them")
     if n >= 20 and distinct < MIN_DISTINCT:
@@ -39,4 +47,4 @@ def window_reliability(words, t0, t1):
     if n >= 15 and wps > MAX_WPS:
         why.append(f"{wps:.1f} words/s is not human speech")
     deva = sum(1 for w in ws if DEVA.search(w["w"])) / n
-    return {"unreliable": bool(why), "reasons": why, "words": n, "metrics": {"repeat": round(rep, 2), "distinct": round(distinct, 2), "mean_p": round(mean_p, 2), "wps": round(wps, 2), "devanagari": round(deva, 2)}}
+    return {"unreliable": bool(why), "reasons": why, "words": n, "metrics": {"broken": round(broken, 2), "bigram_repeat": bigram_rep, "repeat": round(rep, 2), "distinct": round(distinct, 2), "mean_p": round(mean_p, 2), "wps": round(wps, 2), "devanagari": round(deva, 2)}}

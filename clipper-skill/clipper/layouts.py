@@ -89,7 +89,8 @@ def graph(layout, regions, w, h, fps, pct=None, swap=False, filler_idx=None, sc=
     sl = slots(layout, pct, swap and layout in SWAPPABLE)
     src = [r for r, _, _ in sl if r not in ("filler", "card")]
     n = len(src)
-    g = [f"[0:v]split={n}" + "".join(f"[r{i}]" for i in range(n))] if n > 1 else (["[0:v]null[r0]"] if n == 1 else [])
+    # setpts first: a source whose first frame is stamped after 0 (stream-copied cuts, seeks: 0.02 s is enough) made the black canvas below emit frame 0 alone = a black flash on every layout
+    g = [f"[0:v]setpts=PTS-STARTPTS,split={n}" + "".join(f"[r{i}]" for i in range(n))] if n > 1 else (["[0:v]setpts=PTS-STARTPTS[r0]"] if n == 1 else [])
     g.append(f"color=c=black:s={w}x{h}:r={fps:.3f}[c0]")
     cur, k = "c0", 0
     for j, (r, (x, y, ww, hh), shape) in enumerate(sl):

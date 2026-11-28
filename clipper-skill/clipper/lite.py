@@ -91,6 +91,18 @@ def pick_windows(words, tags, comments, heat, duration, n, profile="gaming"):
     return [(round(a, 1), round(b, 1), why) for a, b, why in merged[:n * 2]]
 
 
+def remap_words(words, sections):
+    """YouTube caption words (original-video time) -> the digest's time, only inside the kept sections. Stream-copied sections start at the requested time (the MP4 edit
+    list hides the pre-roll before it; measured within 30 ms), so the shift is exact: d_start + (t - o_start)."""
+    out = []
+    for sec in sections:
+        for w in words:
+            if sec["o_start"] <= w["s"] < sec["o_end"]:
+                d = sec["d_start"] - sec["o_start"]
+                out.append({**w, "s": round(w["s"] + d, 2), "e": round(min(w["e"] + d, sec["d_end"]), 2), "p": 0.7, "src": "yt"})
+    return out
+
+
 def to_orig(sections, t):
     """Digest time -> original-video time (None if t falls outside every section)."""
     for s in sections:
@@ -123,7 +135,7 @@ def _yt(cookies, *args, timeout=900, env=None):
     return run([*exe, *ingest.YT, *ingest._cookies(cookies), *args], timeout=timeout, **({"env": env} if env else {}))
 
 
-def fetch_scan_data(url, cookies, work, max_comments=300):
+def fetch_scan_data(url, cookies, work, max_comments=300):  # -> (info, words, tags, comments, lang)
     """Metadata + comments + auto-captions of the ORIGINAL language, no media. -> (info, words, tags, comments)."""
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
@@ -142,7 +154,7 @@ def fetch_scan_data(url, cookies, work, max_comments=300):
             words, tags = parse_json3(json.loads(f.read_text(encoding="utf-8")))
     else:
         note_skipped("auto-captions", "this video has none: moments are picked from comments/heatmap only")
-    return info, words, tags, info.get("comments") or []
+    return info, words, tags, info.get("comments") or [], (lang or "").replace("-orig", "")
 
 
 def download_sections(url, windows, cookies, dest):
@@ -201,7 +213,7 @@ def stitch(parts, out):
 
 def build_digest(url, dest, cookies, clips, profile="gaming"):
     """The whole lite ingest. -> {"path", "sections", "meta", "info"}; raises SystemExit with a reason when no signal exists to pick moments from."""
-    info, words, tags, comments = fetch_scan_data(url, cookies, Path(dest) / "scan")
+    info, words, tags, comments, lang = fetch_scan_data(url, cookies, Path(dest) / "scan")
     d = float(info.get("duration") or 0)
     if d <= 0:
         raise SystemExit("lite scan needs a recorded video with a known duration (live streams: clipper watch)")
@@ -217,7 +229,11 @@ def build_digest(url, dest, cookies, clips, profile="gaming"):
     if not parts:
         raise SystemExit("no section could be downloaded")
     secs = stitch(parts, Path(dest) / "digest.mp4")
+    capf = None
+    if words:  # YouTube's own captions for the kept sections: on Hindi/Hinglish they were far better than Whisper small in the first real run (see job._transcribe_inner)
+        capf = str(Path(dest) / "scan" / "yt_words_digest.json")
+        jsave(capf, remap_words(words, secs))
     meta = {k: info.get(k) for k in ("title", "uploader", "channel", "duration", "view_count", "upload_date")}
     meta.update(kind="url", state="recorded", lite={"windows": len(wins), "captions_words": len(words), "comment_moments": len(comment_moments(comments, d)), "tags": len(tags), "heatmap": bool(info.get("heatmap"))})
     jsave(Path(dest) / "scan" / "windows.json", {"windows": wins, "sections": secs})
-    return {"path": str(Path(dest) / "digest.mp4"), "sections": secs, "meta": meta}
+    return {"path": str(Path(dest) / "digest.mp4"), "sections": secs, "meta": meta, "captions_words": capf, "captions_lang": lang}
