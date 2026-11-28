@@ -247,7 +247,7 @@ def split_clip(j, cid, at=None):
     return out
 
 
-def retranscribe_clip(j, cid, model="medium", pad=3.0):
+def retranscribe_clip(j, cid, model="medium", pad=3.0, keep_text=None, language=None):
     """Second pass on ONE chosen clip with a stronger Whisper model (profile name or model id): the words inside the clip window (plus `pad` s) are replaced, the clip's
     word range, text, issues and reliability are recomputed, and only that clip re-renders. Use it when a clip's transcript was flagged unreliable or captions need to be right."""
     from . import boundaries as B, reliability
@@ -257,7 +257,20 @@ def retranscribe_clip(j, cid, model="medium", pad=3.0):
         raise SystemExit(f"no such clip {cid}")
     src = jload(j.p("source.json"))
     a, b = max(0.0, c["final_start"] - pad), c["final_end"] + pad
-    new = T.transcribe_ranges(src["path"], [(a, b)], j.p("cache", "whisper2", re.sub(r"\W+", "_", model)), model)
+    old_win = [w for w in tr["words"] if a <= w["s"] < b]
+    from_captions = bool(old_win) and sum(w.get("src") == "yt" for w in old_win) >= len(old_win) / 2
+    keep_text = from_captions if keep_text is None else keep_text   # YouTube captions: keep their spelling, take Whisper's measured times
+    new = T.transcribe_ranges(src["path"], [(a, b)], j.p("cache", "whisper2", re.sub(r"\W+", "_", model)), model, language=language)
+    if keep_text and old_win and new:
+        from . import retime
+        al, st = retime.align_words(old_win, new)
+        if st["matched"] >= 0.4:
+            new = [{**w, "src": "yt+whisper"} for w in al]
+        else:  # Whisper cannot hear the speech either (loud game audio): keep the caption text and place it on the voiced audio instead
+            x = edges.pcm(src["path"], a, b - a)
+            if x is not None:
+                new = retime.respace(old_win, x, 16000, a)
+                note_skipped("retime", f"only {st['matched']:.0%} of the caption words matched Whisper: kept the caption text and re-spaced it on the voiced audio")
     words = sorted([w for w in tr["words"] if not (a <= w["s"] < b)] + new, key=lambda w: w["s"])
     jsave(j.p("transcript.json"), {**tr, "words": words})
     ids = [i for i, w in enumerate(words) if w["s"] >= c["final_start"] - 0.05 and w["e"] <= c["final_end"] + 0.05]
@@ -266,10 +279,33 @@ def retranscribe_clip(j, cid, model="medium", pad=3.0):
         c["text"] = " ".join(w["w"] for w in words[ids[0]:ids[-1] + 1])
         c["issues"] = B.validate(words, c)
     c["transcript"] = reliability.window_reliability(words, c["final_start"], c["final_end"])
+    c["sync"] = sync_clip(j, c, words)
     c["caption"].pop("edits", None)  # word indices changed: old per-word edits no longer point at the same words
     jsave(j.p("plan.json"), plan)
     j.invalidate("render")
     return c
+
+
+def sync_clip(j, c, words=None, apply=True, min_lag=0.12):
+    """Measure the clip's caption timing against the real audio (retime.sync_report). With apply, a lag of at least min_lag that clearly helps is added to the
+    clip's words in transcript.json. -> the report dict (plus "applied")."""
+    from . import retime
+    tr = jload(j.p("transcript.json"))
+    words = tr["words"] if words is None else words
+    src = jload(j.p("source.json"))["path"]
+    t0 = max(0.0, c["final_start"] - 1.0)
+    x = edges.pcm(src, t0, c["final_end"] - t0 + 1.0)
+    cw = [w for w in words if c["final_start"] - 0.01 <= w["s"] < c["final_end"] - 0.05]
+    if x is None or not cw:
+        return {"lag": 0.0, "gain": 0.0, "applied": False, "silent_starts": None, "silent_after": None}
+    r = retime.sync_report(cw, x, 16000, t0)
+    r["applied"] = False
+    if apply and abs(r["lag"]) >= min_lag and r["gain"] >= 0.05:
+        ids = {id(w) for w in cw}
+        tr["words"] = [({**w, "s": round(w["s"] + r["lag"], 3), "e": round(w["e"] + r["lag"], 3)} if id(w) in ids else w) for w in words]
+        jsave(j.p("transcript.json"), tr)
+        r["applied"] = True
+    return r
 
 
 def _source_motion(j, c):
@@ -439,7 +475,7 @@ def _ingest(j, o):
         from . import lite
         dg = lite.build_digest(o["src"], j.p("media"), o["cookies"], int(o.get("clips") or 0))
         info = probe(dg["path"])
-        jsave(j.p("source.json"), {"path": dg["path"], "info": info, "meta": dg["meta"], "viewer_clips": None, "chat": None, "fingerprint": file_fingerprint(dg["path"]), "heatmap": None,
+        jsave(j.p("source.json"), {"path": dg["path"], "info": info, "meta": dg["meta"], "viewer_clips": None, "chat": dg.get("chat"), "fingerprint": file_fingerprint(dg["path"]), "heatmap": None,
                                    "sections": dg["sections"], "orig_duration": dg["meta"]["duration"], "url": o["src"],
                                    "captions_words": dg.get("captions_words"), "captions_lang": dg.get("captions_lang")})
         return

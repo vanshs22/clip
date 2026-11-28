@@ -962,3 +962,84 @@ def test_cold_open_slides_onto_the_busiest_picture_after_the_surprise_words():
     flat = design.cold_open_range({"final_start": s, "final_end": e}, ws)
     seen = design.cold_open_range({"final_start": s, "final_end": e}, ws, motion=(s, m))
     assert seen and seen["a"] - 0.3 <= crash <= seen["b"] + 0.3, (seen, crash)  # the teaser holds the busy picture, wherever the words alone would have pointed
+
+
+def test_align_keeps_caption_text_and_takes_whisper_times():
+    """YouTube auto-captions: right text, interpolated times (crammed at the start). Whisper: measured times, slightly different spelling."""
+    from clipper import retime
+    yt = [{"w": w, "s": 0.0 + 0.1 * i, "e": 0.1 * i + 0.4, "p": 0.5} for i, w in enumerate(["उन्होंने", "मुझे", "नहीं", "देखा", "रहे हैं", "ना"])]
+    wh = [{"w": "उन्होने", "s": 3.2, "e": 3.5, "p": .9}, {"w": "मुझे", "s": 3.5, "e": 3.8, "p": .9}, {"w": "नहीं", "s": 3.8, "e": 3.95, "p": .9}, {"w": "देखा", "s": 3.95, "e": 4.4, "p": .9},
+          {"w": "रहे", "s": 6.0, "e": 6.2, "p": .9}, {"w": "हैं", "s": 6.2, "e": 6.4, "p": .9}, {"w": "ना", "s": 6.5, "e": 6.7, "p": .9}]
+    out, st = retime.align_words(yt, wh)
+    assert [w["w"] for w in out] == ["उन्होंने", "मुझे", "नहीं", "देखा", "रहे", "हैं", "ना"]  # caption spelling kept, two-word token split
+    assert abs(out[0]["s"] - 3.2) < 1e-6 and abs(out[3]["s"] - 3.95) < 1e-6 and abs(out[6]["s"] - 6.5) < 1e-6 and st["matched"] == 1.0
+    assert all(a["s"] <= b["s"] for a, b in zip(out, out[1:]))
+
+
+def test_align_spreads_unmatched_words_between_matched_neighbours():
+    from clipper import retime
+    yt = [{"w": w, "s": 0.0, "e": 0.1} for w in ["alpha", "beta", "gamma", "delta", "epsilon"]]
+    wh = [{"w": "alpha", "s": 1.0, "e": 1.3, "p": .9}, {"w": "epsilon", "s": 5.0, "e": 5.4, "p": .9}]
+    out, st = retime.align_words(yt, wh)
+    assert 1.2 <= out[1]["s"] < out[2]["s"] < out[3]["s"] < 5.0 and st["matched"] == 0.4
+
+
+def test_sync_report_finds_a_known_caption_lag():
+    """Speech tones at known times; word times 0.4 s early must be reported as needing +0.4."""
+    from clipper import retime
+    sr = 16000
+    x = np.zeros(sr * 12, dtype="float32")
+    starts = [1.0, 2.5, 4.0, 5.6, 7.1, 8.8]
+    rng = np.random.default_rng(1)
+    for t in starts:
+        a = int(t * sr)
+        x[a:a + int(0.5 * sr)] = (0.3 * np.sin(2 * np.pi * 220 * np.arange(int(0.5 * sr)) / sr)).astype("float32")
+    x += (rng.standard_normal(len(x)) * 0.002).astype("float32")
+    ws = [{"w": "w", "s": t - 0.4, "e": t - 0.1} for t in starts]
+    r = retime.sync_report(ws, x, sr)
+    assert abs(r["lag"] - 0.4) <= 0.04 and r["gain"] > 0.5, r
+    assert retime.sync_report(retime.shift(ws, r["lag"]), x, sr)["silent_starts"] < 0.2
+
+
+def _chat_fixture(duration=900):
+    """900 s stream chat: a quiet background, a real reaction burst at 300 s (many users, hype tokens), a spam flood from ONE user at 600 s, a bot-command flood at 750 s."""
+    rows = [{"t": float(t), "u": f"u{t % 7}", "m": "ok"} for t in range(0, duration, 3)]
+    rows += [{"t": 300.0 + k * 0.15, "u": f"viewer{k}", "m": "KEKW" if k % 3 else "LOL clip it"} for k in range(70)]
+    rows += [{"t": 600.0 + k * 0.1, "u": "spambot", "m": "buy followers now"} for k in range(80)]
+    rows += [{"t": 750.0 + k * 0.1, "u": f"c{k}", "m": "!points"} for k in range(60)]
+    return rows
+
+
+def test_chat_moment_series_ranks_the_real_burst_and_ignores_spam_and_bot_commands():
+    from clipper import lite
+    s = lite.chat_moment_series(_chat_fixture(), 900)
+    assert s and max(range(len(s)), key=s.__getitem__) in range(285, 305)      # burst at 300 s, shifted earlier by the chat lag
+    assert max(s[595:615]) < 0.35 * max(s) and max(s[745:765]) < 0.35 * max(s)  # one-user spam and !commands are not a crowd reaction
+    assert lite.chat_moment_series(_chat_fixture()[:10], 900) == []            # too little chat: no signal
+
+
+def test_pick_windows_uses_chat_and_remap_chat_follows_the_digest_clock():
+    from clipper import lite
+    wins = lite.pick_windows([], [], [], None, 900, 3, "gaming", chat=_chat_fixture())
+    assert wins and any(a <= 300 <= b for a, b, _ in wins) and "chat" in wins[0][2] + "".join(w[2] for w in wins)
+    secs = [{"i": 0, "o_start": 280.0, "o_end": 340.0, "d_start": 0.0, "d_end": 60.0}]
+    r = lite.remap_chat([{"t": 300.0, "u": "a", "m": "x"}, {"t": 500.0, "u": "b", "m": "y"}], secs)
+    assert r == [{"t": 20.0, "u": "a", "m": "x"}]
+
+
+def test_respace_puts_evenly_spaced_caption_words_on_the_real_voiced_time():
+    """Caption words crammed 0.16 s apart from t=1.0; the voice actually runs 1.2-2.4 s, pauses, then 3.6-4.8 s. Words must follow the voiced time, not the cram."""
+    from clipper import retime
+    sr = 16000
+    x = np.zeros(sr * 7, dtype="float32")
+    rng = np.random.default_rng(2)
+    for a, b in ((1.2, 2.4), (3.6, 4.8)):
+        n = int((b - a) * sr)
+        x[int(a * sr):int(a * sr) + n] = (0.3 * np.sin(2 * np.pi * 180 * np.arange(n) / sr)).astype("float32")
+    x += (rng.standard_normal(len(x)) * 0.002).astype("float32")
+    ws = [{"w": w, "s": 1.0 + 0.16 * i, "e": 1.16 + 0.16 * i, "p": .5} for i, w in enumerate(["abcd", "abcd", "abcd", "abcd"])]
+    ws += [{"w": w, "s": 3.5 + 0.16 * i, "e": 3.66 + 0.16 * i, "p": .5} for i, w in enumerate(["abcd", "abcd", "abcd", "abcd"])]
+    out = retime.respace(ws, x, sr)
+    first, second = out[:4], out[4:]
+    assert abs(first[0]["s"] - 1.2) < 0.15 and first[-1]["e"] <= 2.45 and abs(second[0]["s"] - 3.6) < 0.15 and second[-1]["e"] <= 4.85
+    assert retime.sync_report(out, x, sr)["silent_starts"] < 0.15

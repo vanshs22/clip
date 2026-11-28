@@ -400,6 +400,19 @@ def cmd_attention(a):
                           "findings": [{k: f[k] for k in ("severity", "code", "timestamp_sec", "problem", "fix")} for f in r["findings"]]}, ensure_ascii=False, indent=1))
 
 
+def cmd_sync(a):
+    """Caption timing vs the real audio for one clip: best lag, share of words that start in silence. --apply adds the lag to the clip's words."""
+    j = get(a)
+    plan = jload(j.p("plan.json"))
+    c = next((c for c in plan["clips"] if c["id"] == a.clip), None)
+    if c is None:
+        raise SystemExit(f"no such clip {a.clip}")
+    r = J.sync_clip(j, c, apply=a.apply)
+    if r.get("applied"):
+        j.invalidate("render")
+    print(json.dumps(r, indent=1))
+
+
 def cmd_design(a):
     """Place zooms, pushes, jump cuts, sound effects and background music per clip (rules; every choice has a reason). --set FILE lets the model rewrite one clip's design."""
     from . import design as D, music as MU
@@ -501,7 +514,7 @@ def cmd_music(a):
 def cmd_retranscribe(a):
     """Stronger Whisper on ONE clip's window (default model: medium). Captions come back automatically if the new text passes the reliability gate."""
     j = get(a)
-    c = J.retranscribe_clip(j, a.clip, a.model)
+    c = J.retranscribe_clip(j, a.clip, a.model, keep_text=(False if a.whisper_text else None), language=a.language)
     print(f"clip {a.clip}: {len(c['text'].split())} words, transcript {'STILL UNRELIABLE: ' + '; '.join(c['transcript']['reasons']) if c['transcript']['unreliable'] else 'looks reliable'}  -> clipper render {j.id}")
 
 
@@ -865,6 +878,8 @@ def main(argv=None):
     s.set_defaults(f=cmd_approve)
     s = sp.add_parser("check", help="the model's own review (render, critics, fixes, scorecards) that must pass before the user is asked to approve design/final")
     s.add_argument("job"), s.set_defaults(f=cmd_check)
+    s = sp.add_parser("sync", help="caption timing vs the real audio for one clip (lag, words starting in silence); --apply fixes a constant lag")
+    s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--apply", action="store_true"), s.set_defaults(f=cmd_sync)
     s = sp.add_parser("attention", help="short-attention viewer review of the rendered clips: stalls, dead first second, frame strip to look at")
     s.add_argument("job"), s.add_argument("clip", type=int, nargs="?"), s.set_defaults(f=cmd_attention)
     s = sp.add_parser("design", help="place zooms, pushes, jump cuts, sfx and music per clip (with reasons); --set FILE to rewrite one clip's design")
@@ -884,7 +899,7 @@ def main(argv=None):
     s = sp.add_parser("score", help="composite score per clip (retention, cut/ending, captions/framing, audio, moment); writes scorecards/")
     s.add_argument("job"), s.set_defaults(f=cmd_score)
     s = sp.add_parser("retranscribe", help="second pass with a stronger Whisper model on ONE clip's window (unreliable transcript, wrong names)")
-    s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--model", default="medium", help="light|balanced|quality|<whisper model id>"), s.set_defaults(f=cmd_retranscribe)
+    s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--model", default="medium", help="light|balanced|quality|<whisper model id>"), s.add_argument("--language", help="force the language (e.g. hi)"), s.add_argument("--whisper-text", action="store_true", help="use Whisper's own words instead of keeping the caption spelling"), s.set_defaults(f=cmd_retranscribe)
     s = sp.add_parser("variants", help="A/B version of a clip: different hook headline + caption look")
     s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--headline", required=True), s.add_argument("--style"), s.set_defaults(f=cmd_variants)
     s = sp.add_parser("split", help="Part 1 / Part 2: split a long clip at the sentence end nearest --at seconds (default: middle)")

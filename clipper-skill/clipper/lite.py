@@ -63,10 +63,10 @@ def tag_series(tags, duration):
     return s
 
 
-def pick_windows(words, tags, comments, heat, duration, n, profile="gaming"):
+def pick_windows(words, tags, comments, heat, duration, n, profile="gaming", chat=None):
     """-> [(start, end, why)] original-video windows, sorted by start: the strongest moments by captions + comments + heatmap, padded and merged."""
     series = {"speech": S.text_series(words, duration) if words else [], "events": tag_series(tags, duration), "comments": moment_series(comment_moments(comments, duration), duration),
-              "heat": S.heat_series(heat, duration) if heat else []}
+              "heat": S.heat_series(heat, duration) if heat else [], "chat": chat_moment_series(chat, duration) if chat else []}
     series = {k: v for k, v in series.items() if any(v)}
     if not series:
         return []
@@ -79,7 +79,7 @@ def pick_windows(words, tags, comments, heat, duration, n, profile="gaming"):
             a, b = max(0.0, mid - MIN_W / 2), min(duration, mid + MIN_W / 2)
         if b - a > MAX_W:
             b = a + MAX_W
-        out.append([a, b, ",".join(k for k in ("comments", "events", "heat") if k in series and c.get("signals", {}).get(k, 0) > 0.6) or "captions"])
+        out.append([a, b, ",".join(k for k in ("chat", "comments", "events", "heat") if k in series and c.get("signals", {}).get(k, 0) > 0.6) or "captions"])
     out.sort()
     merged = []
     for w in out:
@@ -100,6 +100,15 @@ def remap_words(words, sections):
             if sec["o_start"] <= w["s"] < sec["o_end"]:
                 d = sec["d_start"] - sec["o_start"]
                 out.append({**w, "s": round(w["s"] + d, 2), "e": round(min(w["e"] + d, sec["d_end"]), 2), "p": 0.7, "src": "yt"})
+    return out
+
+
+def remap_chat(chat, sections):
+    """Live-chat rows (original-video time) -> the digest's clock, only inside the kept sections (same exact shift as remap_words)."""
+    out = []
+    for sec in sections:
+        d = sec["d_start"] - sec["o_start"]
+        out += [{**c, "t": round(c["t"] + d, 2)} for c in chat if sec["o_start"] <= c["t"] < sec["o_end"]]
     return out
 
 
@@ -133,6 +142,52 @@ def _yt(cookies, *args, timeout=900, env=None):
     if exe is None:
         raise SystemExit("yt-dlp is not installed: pip install yt-dlp")
     return run([*exe, *ingest.YT, *ingest._cookies(cookies), *args], timeout=timeout, **({"env": env} if env else {}))
+
+
+HYPE = re.compile(r"(\blol+\b|\blmao+\b|\bkekw+\b|\bpog+(?:gers|champ)?\b|\bomg+\b|\bwtf\b|\bno way\b|\bclip (?:it|that)\b|\bw\b|\bhaha+|\bgg\b|\binsane\b|\bcrazy\b|\bdead\b|\bbruh+\b|😂|🤣|💀|😭|🔥|😱|🤯|क्या बात|हाहा|अरे वाह|गजब|मस्त)", re.I)
+CLIP_IT = re.compile(r"\bclip (?:it|that|this)\b", re.I)
+CHAT_LAG = 6.0   # chat reacts a few seconds AFTER the moment: look this far ahead so the window starts before the reaction
+
+
+def fetch_live_chat(url, cookies, work):
+    """YouTube live-stream chat replay (yt-dlp subtitle 'live_chat', metadata only, no media) -> list of {"t","u","m"} or [] (never raises: chat is optional).
+    A replay can be missing, trimmed or disabled on a VOD; the caller reports what it got."""
+    work = Path(work)
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        _yt(cookies, "--skip-download", "--write-subs", "--sub-langs", "live_chat", "-o", str(work / "chat"), url, timeout=1800)
+        f = next(iter(sorted(work.glob("chat*.live_chat.json"))), None)
+        return ingest.load_chat(f) if f else []
+    except SystemExit:
+        raise
+    except Exception as e:
+        note_skipped("live chat", f"{type(e).__name__}: {str(e)[:120]}")
+        return []
+
+
+def chat_moment_series(chat, duration, lag=CHAT_LAG):
+    """Live-chat replay -> a 0..1 series per second. Base = unique chatters per second with spam, bots and one-user repeats removed (signals.chat_series); plus hype
+    tokens (lol, KEKW, 💀, 'clip it'); the series is shifted EARLIER by `lag` s because viewers react after the moment. A replay with under 30 messages gives [] (no signal)."""
+    if len(chat or []) < 30:
+        return []
+    base = S.chat_series(chat, duration)
+    n = len(base)
+    hype = [0.0] * n
+    for c in chat:
+        m = str(c.get("m") or "")
+        if m.startswith("!"):
+            continue
+        i = int(c["t"])
+        if 0 <= i < n and HYPE.search(m):
+            hype[i] += 2.0 if CLIP_IT.search(m) else 1.0
+
+    def norm(v):
+        top = sorted(v)[int(len(v) * 0.99)] if any(v) else 0.0
+        return [min(1.0, x / top) if top > 0 else 0.0 for x in v]
+    b, h = norm(base), norm(hype)
+    comb = [0.7 * x + 0.3 * y for x, y in zip(b, h)]
+    k = int(round(lag))
+    return comb[k:] + [0.0] * k if k else comb
 
 
 def fetch_scan_data(url, cookies, work, max_comments=300):  # -> (info, words, tags, comments, lang)
@@ -218,7 +273,8 @@ def build_digest(url, dest, cookies, clips, profile="gaming"):
     if d <= 0:
         raise SystemExit("lite scan needs a recorded video with a known duration (live streams: clipper watch)")
     n = score.clip_count(d, clips)
-    wins = pick_windows(words, tags, comments, info.get("heatmap"), d, min(36, max(4, n * 3)), profile)
+    chat = fetch_live_chat(url, cookies, Path(dest) / "scan") if info.get("was_live") or info.get("live_status") in ("was_live", "is_live") else []
+    wins = pick_windows(words, tags, comments, info.get("heatmap"), d, min(36, max(4, n * 3)), profile, chat=chat)
     if not wins:
         raise SystemExit("lite scan found no captions, timestamped comments or heatmap for this video: use the full download (drop --lite)")
     if os.environ.get("CLIPPER_LITE_DL", "full") == "sections":  # least bandwidth (needs a fast ffmpeg route to YouTube; slow through some proxies)
@@ -233,7 +289,11 @@ def build_digest(url, dest, cookies, clips, profile="gaming"):
     if words:  # YouTube's own captions for the kept sections: on Hindi/Hinglish they were far better than Whisper small in the first real run (see job._transcribe_inner)
         capf = str(Path(dest) / "scan" / "yt_words_digest.json")
         jsave(capf, remap_words(words, secs))
+    chatf = None
+    if chat:  # the stream chat for the kept sections, on the digest's clock: the heavy signal pass uses it like a Twitch chat
+        chatf = str(Path(dest) / "scan" / "chat_digest.jsonl")
+        Path(chatf).write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in remap_chat(chat, secs)))
     meta = {k: info.get(k) for k in ("title", "uploader", "channel", "duration", "view_count", "upload_date")}
-    meta.update(kind="url", state="recorded", lite={"windows": len(wins), "captions_words": len(words), "comment_moments": len(comment_moments(comments, d)), "tags": len(tags), "heatmap": bool(info.get("heatmap"))})
+    meta.update(kind="url", state="recorded", lite={"windows": len(wins), "captions_words": len(words), "comment_moments": len(comment_moments(comments, d)), "tags": len(tags), "heatmap": bool(info.get("heatmap")), "chat_messages": len(chat)})
     jsave(Path(dest) / "scan" / "windows.json", {"windows": wins, "sections": secs})
-    return {"path": str(Path(dest) / "digest.mp4"), "sections": secs, "meta": meta, "captions_words": capf, "captions_lang": lang}
+    return {"path": str(Path(dest) / "digest.mp4"), "sections": secs, "meta": meta, "captions_words": capf, "captions_lang": lang, "chat": chatf}

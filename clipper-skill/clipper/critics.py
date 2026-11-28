@@ -5,13 +5,13 @@ Every finding names evidence, expectation, a fix and, when the fix is mechanical
 Automatic critics measure; the vision critic needs the agent's eyes and refuses unsupported claims."""
 import json, re
 from pathlib import Path
-from . import boundaries as B, captions, extras, job as J, render as R
+from . import boundaries as B, captions, edges, extras, job as J, render as R
 from .util import ffmpeg, hms, jload, jsave, median, run
 
 WEIGHT = {"emotion": .51, "story": .23, "rhythm": .10, "eye_trace": .07, "plane": .05, "space": .04, "craft": .05}
 CRITIC = {"cut": "rhythm", "pace": "rhythm", "story": "story", "captions": "eye_trace", "framing": "space",
-          "frames": "plane", "audio": "craft", "vision": "emotion", "opening": "rhythm", "attention": "rhythm"}
-AUTO = ["cut", "story", "opening", "attention", "pace", "captions", "framing", "frames", "audio"]
+          "frames": "plane", "audio": "craft", "vision": "emotion", "opening": "rhythm", "attention": "rhythm", "sync": "eye_trace"}
+AUTO = ["cut", "story", "opening", "attention", "sync", "pace", "captions", "framing", "frames", "audio"]
 FILLER = re.compile(r"^(um+|uh+|er+|so yeah|okay so|ok so|anyway|like|you know|i mean|well)\b", re.I)
 PENALTY = {"blocker": 25, "major": 10, "minor": 2}
 MAX_ROUNDS = 3
@@ -366,7 +366,28 @@ def attention(x, R_):
                    "A short-attention viewer leaves the moment nothing changes.", t=t)
 
 
-CRITICS = {"attention": attention, "opening": opening, "cut": cut, "story": story, "pace": pace, "captions": captions_, "framing": framing, "frames": frames, "audio": audio}
+def sync(x, R_):
+    """Caption timing against the real audio: words that start in silence, or a constant lag."""
+    from . import retime
+    R_.check("captions start on speech")
+    for c in x.clips:
+        cw = x.cw(c)
+        if len(cw) < 5 or not (x.src or {}).get("path"):
+            continue
+        t0 = max(0.0, c["final_start"] - 1.0)
+        a = edges.pcm(x.src["path"], t0, c["final_end"] - t0 + 1.0)
+        if a is None:
+            continue
+        r = retime.sync_report(cw, a, 16000, t0)
+        if abs(r["lag"]) >= 0.12 and r["gain"] >= 0.05:
+            R_.add(c, "major", "caption_lag", f"Captions are {r['lag']:+.2f}s off the speech", f"best shift {r['lag']:+.2f}s lifts words-on-speech by {r['gain']:.0%}", "words start on speech",
+                   "clipper sync JOB N --apply (constant lag) or clipper retranscribe JOB N --language hi (re-time from the audio)", "Captions that lead or lag the voice read as broken.", t=0, target="transcript")
+        elif r["silent_after"] is not None and r["silent_starts"] > 0.3:
+            R_.add(c, "major", "caption_drift", f"{r['silent_starts']:.0%} of caption words start in silence", f"{r['silent_starts']:.0%} of word starts have no speech energy", "<= 15%",
+                   "clipper retranscribe JOB N --language hi (YouTube caption times are interpolated; this re-times them from the audio)", "Wrong word times are worse than none.", t=0, target="transcript")
+
+
+CRITICS = {"sync": sync, "attention": attention, "opening": opening, "cut": cut, "story": story, "pace": pace, "captions": captions_, "framing": framing, "frames": frames, "audio": audio}
 
 
 # ---- running, reporting, fixing ----------------------------------------------------------------------------------
