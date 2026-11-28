@@ -442,6 +442,37 @@ def cmd_verify(a):
     print(json.dumps(out, ensure_ascii=False, indent=1))
 
 
+def cmd_blind(a):
+    """Stranger test. Without --submit: build the blind packet (frames + caption words, no title/context) and print what a FRESH sub-agent must be given.
+    With --submit FILE: store the reader's answers + the editor's match/fix verdict."""
+    from . import blind as B_
+    j = get(a)
+    ren = jload(j.p("render.json")) or {"files": {}}
+    f = (ren.get("files") or {}).get(str(a.clip))
+    if not f or not Path(f).is_file():
+        raise SystemExit("render the clip first (clipper render JOB)")
+    rec_path = j.p("review", "blind", f"clip_{a.clip:02d}.json")
+    if a.submit:
+        sub = json.loads(Path(a.submit).read_text())
+        errs = B_.validate_submission(sub)
+        if errs:
+            raise SystemExit("; ".join(errs))
+        print(json.dumps(B_.record(rec_path, sub), indent=1, ensure_ascii=False))
+        return
+    pk = B_.build_packet(j, a.clip, f, Path(f).with_name(f"clip_{a.clip:02d}.words.json"), j.p("review", "blind"))
+    print(json.dumps({**pk, "NEXT": "Start a FRESH sub-agent (no conversation context). Give it ONLY the image, the words file and the brief. Then compare its A/B with what really happens; "
+                      "write {A,B,C,match,fix} and run: clipper blind JOB N --submit answers.json"}, indent=1))
+
+
+def cmd_more(a):
+    """More clips from the same video: the next-best moments, appended (existing clips keep ids and edits; rejected ones never return)."""
+    j = get(a)
+    added = J.more_clips(j, a.n)
+    for c in added:
+        print(f"clip {c['id']}: {hms(c['final_start'])}-{hms(c['final_end'])} score {c.get('final_score')} {c.get('title') or ''}")
+    print(f"{len(added)} new clip(s) -> clipper render {j.id} (judge them first if the job is in review mode)")
+
+
 def cmd_design(a):
     """Place zooms, pushes, jump cuts, sound effects and background music per clip (rules; every choice has a reason). --set FILE lets the model rewrite one clip's design."""
     from . import design as D, music as MU
@@ -911,6 +942,10 @@ def main(argv=None):
     s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--apply", action="store_true"), s.set_defaults(f=cmd_sync)
     s = sp.add_parser("verify", help="check a finished clip against its own audio: caption timing (re-transcribe) and picture/sound lag")
     s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--model", default="small"), s.add_argument("--apply", action="store_true"), s.set_defaults(f=cmd_verify)
+    s = sp.add_parser("blind", help="stranger test: a fresh reader retells the clip from frames + captions only; --submit stores the verdict")
+    s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--submit", metavar="FILE"), s.set_defaults(f=cmd_blind)
+    s = sp.add_parser("more", help="the next-best moments of the same video, appended as new clips")
+    s.add_argument("job"), s.add_argument("n", type=int, nargs="?", default=5), s.set_defaults(f=cmd_more)
     s = sp.add_parser("attention", help="short-attention viewer review of the rendered clips: stalls, dead first second, frame strip to look at")
     s.add_argument("job"), s.add_argument("clip", type=int, nargs="?"), s.set_defaults(f=cmd_attention)
     s = sp.add_parser("design", help="place zooms, pushes, jump cuts, sfx and music per clip (with reasons); --set FILE to rewrite one clip's design")

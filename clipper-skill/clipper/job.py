@@ -247,6 +247,42 @@ def split_clip(j, cid, at=None):
     return out
 
 
+def channel_of(j):
+    """The source's channel/uploader name (lower-case key for the streamer profile) or ''."""
+    m = (jload(j.p("source.json")) or {}).get("meta") or {}
+    return str(m.get("channel") or m.get("uploader") or "")
+
+
+def more_clips(j, n=5):
+    """Deliver the next-best moments: raise the clip count by n, re-select, and APPEND the new ones with fresh ids (existing clips keep their ids, edits, approvals and
+    `dropped` marks; a clip the user rejected is never brought back). -> the new clips."""
+    old = jload(j.p("plan.json"))
+    if not old:
+        raise SystemExit("no plan yet: run the job first")
+    base = len(old["clips"])
+    o = j.opts
+    o["clips"] = base + n
+    jsave(j.p("job.json"), o)
+    j.invalidate("select")
+    run(j, "select")
+    new = jload(j.p("plan.json"))
+    known = {c.get("key"): c for c in old["clips"]}
+    top_id = max(c["id"] for c in old["clips"])
+    merged = [c for c in old["clips"]]
+    added = []
+    for c in new["clips"]:
+        if c.get("key") in known:
+            continue
+        top_id += 1
+        c["id"] = top_id
+        merged.append(c)
+        added.append(c)
+    new["clips"] = merged
+    jsave(j.p("plan.json"), new)
+    j.invalidate("render")
+    return added
+
+
 def retranscribe_clip(j, cid, model="medium", pad=3.0, keep_text=None, language=None):
     """Second pass on ONE chosen clip with a stronger Whisper model (profile name or model id): the words inside the clip window (plus `pad` s) are replaced, the clip's
     word range, text, issues and reliability are recomputed, and only that clip re-renders. Use it when a clip's transcript was flagged unreliable or captions need to be right."""
@@ -401,6 +437,12 @@ def edit_clip(j, cid, ops):
             if pr.get(k) is not None:
                 c[k] = pr[k]
         c["layout_proposal"] = {**pr, "status": "approved"}
+        try:  # an approved layout is remembered for the channel: the next job proposes it again (still needing a yes)
+            from . import streamers
+            if channel_of(j) and pr.get("regions"):
+                streamers.save(channel_of(j), layout=pr["layout"], cam=(pr["regions"] or {}).get("cam"), game=(pr["regions"] or {}).get("game"))
+        except Exception:
+            pass
     if ops.get("layout") in ("fill", "fit"):
         c.pop("layout_proposal", None)
     for k in ("layout", "focus_x", "audio", "upscale", "interpolate", "logo", "fade", "pct", "swap", "progress", "card"):
@@ -537,6 +579,13 @@ def _transcribe_inner(j, o):
             # degrade, do not abort: audio/visual/chat highlights still work without words (event-only clips, no captions)
             note_skipped("transcription", "faster-whisper not installed: speech-based selection and captions are off (pip install faster-whisper, or pass --transcript)")
             words = []
+    try:  # word fixes the user saved for this channel ("lucia" -> "Lucia")
+        from . import streamers
+        prof = streamers.get(channel_of(j))
+        if prof and prof.get("fixes"):
+            words = streamers.apply_fixes(words, prof["fixes"])
+    except Exception:
+        pass
     jsave(j.p("transcript.json"), {"words": words})
 
 
@@ -652,6 +701,14 @@ def _select(j, o):
     layout = score.PROFILES.get(prof, score.PROFILES["auto"])["layout"]
     clips = [{**c, "id": i + 1, "key": judge.key(c), "caption": {"style": None, "scale": 1.0}, "layout": layout, "zoom": None, "focus_x": None, "upscale": o["upscale"],
               "zooms": auto_zoom(c, layout)} for i, c in enumerate(top)]  # style None = the job default, resolved at render time
+    try:  # a layout approved for this channel before is PROPOSED again (never applied: layouts need the user's yes each time)
+        from . import streamers
+        prof = streamers.get(channel_of(j))
+        if prof and prof.get("cam") and prof.get("layout"):
+            for c in clips:
+                c["layout_proposal"] = {"layout": prof["layout"], "regions": {k: prof[k] for k in ("cam", "game") if prof.get(k)}, "status": "proposed", "reason": f"saved for {channel_of(j)}"}
+    except Exception:
+        pass
     prev = {c.get("key"): c for c in (jload(j.p("plan.prev.json"), {}) or {}).get("clips", []) if c.get("key")}
     for c in clips:  # re-selection (new scores, --clips) must not silently undo what was edited/approved for the same moment
         old = prev.get(c["key"])

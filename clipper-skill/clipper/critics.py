@@ -10,7 +10,7 @@ from .util import ffmpeg, hms, jload, jsave, median, run
 
 WEIGHT = {"emotion": .51, "story": .23, "rhythm": .10, "eye_trace": .07, "plane": .05, "space": .04, "craft": .05}
 CRITIC = {"cut": "rhythm", "pace": "rhythm", "story": "story", "captions": "eye_trace", "framing": "space",
-          "frames": "plane", "audio": "craft", "vision": "emotion", "opening": "rhythm", "attention": "rhythm", "sync": "eye_trace"}
+          "frames": "plane", "audio": "craft", "vision": "emotion", "opening": "rhythm", "attention": "rhythm", "sync": "eye_trace", "blind": "story"}
 AUTO = ["cut", "story", "opening", "attention", "sync", "pace", "captions", "framing", "frames", "audio"]
 FILLER = re.compile(r"^(um+|uh+|er+|so yeah|okay so|ok so|anyway|like|you know|i mean|well)\b", re.I)
 PENALTY = {"blocker": 25, "major": 10, "minor": 2}
@@ -389,7 +389,20 @@ def sync(x, R_):
                    "clipper retranscribe JOB N --language hi (YouTube caption times are interpolated; this re-times them from the audio)", "Wrong word times are worse than none.", t=0, target="transcript")
 
 
-CRITICS = {"sync": sync, "attention": attention, "opening": opening, "cut": cut, "story": story, "pace": pace, "captions": captions_, "framing": framing, "frames": frames, "audio": audio}
+def blind(x, R_):
+    """Stranger test result (clipper blind): a clip the fresh reader could not retell is not ready."""
+    from . import blind as BL
+    R_.check("stranger test")
+    for c in x.clips:
+        rec = jload(x.j.p("review", "blind", f"clip_{c['id']:02d}.json"))
+        if not rec:
+            R_.add(c, "minor", "blind_not_run", "The stranger test has not been run on this clip", "no review/blind record", "a fresh reader retells it", "clipper blind JOB N", "Check it with eyes that know nothing.", t=0)
+        elif not rec.get("passed"):
+            R_.add(c, "major", "blind_failed", f"A stranger could not retell it ({rec['verdict']}): {rec['rounds'][-1]['C'][:120]}", f"{len(rec['rounds'])} round(s), last fix: {rec['rounds'][-1]['fix']}",
+                   "a correct retelling", rec.get("next") or "fix and rerun", "If a stranger cannot say what happened, neither can the viewer.", t=0, target="selection" if rec["verdict"] == "not_understood" else "boundaries")
+
+
+CRITICS = {"blind": blind, "sync": sync, "attention": attention, "opening": opening, "cut": cut, "story": story, "pace": pace, "captions": captions_, "framing": framing, "frames": frames, "audio": audio}
 
 
 # ---- running, reporting, fixing ----------------------------------------------------------------------------------

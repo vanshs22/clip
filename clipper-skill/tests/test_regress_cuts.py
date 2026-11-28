@@ -1113,3 +1113,36 @@ def test_align_reports_per_word_offsets():
     heard = [{"w": w, "s": 1.5 + i * 0.3, "e": 1.7 + i * 0.3, "p": .9} for i, w in enumerate(["alpha", "beta", "gamma"])]
     _, st = retime.align_words(cap, heard)
     assert st["offsets"] == [0.5, 0.5, 0.5]
+
+
+def test_blind_submission_rules_and_round_verdicts(tmp_path):
+    from clipper import blind
+    ok = {"A": "a man pushes a van", "B": "the van frees at 20 s", "C": "nothing", "match": True, "fix": "none"}
+    assert blind.validate_submission(ok) == []
+    assert blind.validate_submission({**ok, "match": False, "fix": "none"})            # a failed retelling needs a fix
+    assert blind.validate_submission({**ok, "A": ""}) and blind.validate_submission({**ok, "fix": "rewrite"})
+    p = tmp_path / "clip_01.json"
+    bad = {**ok, "match": False, "fix": "start_earlier", "C": "who is he"}
+    assert blind.record(p, bad)["verdict"] == "retry"
+    assert blind.record(p, bad)["verdict"] == "not_understood"       # two failed rounds
+    assert blind.record(tmp_path / "z.json", ok)["verdict"] == "passed"
+
+
+def test_blind_brief_carries_no_context_fields():
+    from clipper import blind
+    assert "stranger" in blind.BRIEF and "title" not in blind.BRIEF.lower().replace("do not grade", "")
+
+
+def test_streamer_profile_roundtrip_and_word_fixes(tmp_path, monkeypatch):
+    from clipper import streamers
+    monkeypatch.setenv("CLIPPER_STREAMERS", str(tmp_path / "s.json"))
+    assert streamers.get("Lacy ") is None
+    streamers.save("Lacy", cam=[0.78, 0.1, 0.2, 0.24], fixes={"lucia": "Lucia"})
+    streamers.save("lacy", style="seam", fixes={"leo nida": "Leonida"})
+    p = streamers.get("LACY")
+    assert p["cam"] == [0.78, 0.1, 0.2, 0.24] and p["style"] == "seam" and p["fixes"] == {"lucia": "Lucia", "leo nida": "Leonida"}
+    with pytest.raises(ValueError):
+        streamers.save("x", password="no")
+    ws = [{"w": "lucia,", "s": 0, "e": 1}, {"w": "went", "s": 1, "e": 2}]
+    out = streamers.apply_fixes(ws, p["fixes"])
+    assert out[0]["w"] == "Lucia," and out[1]["w"] == "went" and out[0]["s"] == 0
