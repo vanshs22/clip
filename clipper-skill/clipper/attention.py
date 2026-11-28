@@ -124,7 +124,7 @@ def strip(path, dur, out_png, labels=None):
         x, y = (k % cols) * cw, (k // cols) * ch
         sheet.paste(im, (x, y))
         d.text((x + 3, y + 269), f"{t:.2f}s", fill=(255, 255, 255))
-        d.text((x + 3, y + 281), (labels or {}).get(int(t), "")[:24] if abs(t - round(t)) < 1e-6 or t < 3 else "", fill=(120, 220, 255))
+        d.text((x + 3, y + 281), (labels or {}).get(k, "")[:24], fill=(120, 220, 255))
     Path(out_png).parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out_png)
     return str(out_png)
@@ -137,10 +137,16 @@ def review(path, dur, words=(), start=0.0, zooms=(), sfx=(), cues=(), headline_s
         return {"curve": [], "findings": [("major", "unreadable", 0.0, "could not decode the clip for the attention review", "re-render")], "stats": {}, "strip": None}
     mot = motion(fr)
     res = analyse(dur, mot, loudness_per_second(path, dur), events_per_second(dur, words, start, zooms, sfx, cues, headline_s))
+    ts = [i * 0.25 for i in range(13)] + [3 + i for i in range(1, int(max(0, dur - 3)))] + ([dur - 0.1] if dur > 3.2 else [])
     labels = {}
-    for t, k in sfx:
-        labels[int(t)] = (labels.get(int(t), "") + f"sfx:{k} ").strip()
+
+    def put(t, text):  # label the frame nearest to the event
+        if ts:
+            k = min(range(len(ts)), key=lambda i: abs(ts[i] - t))
+            labels[k] = (labels.get(k, "") + " " + text).strip()
+    for t, kind in sfx:
+        put(t, f"sfx:{kind}")
     for z in zooms:
-        labels[int(z.get("t", 0))] = (labels.get(int(z.get("t", 0)), "") + " zoom").strip()
+        put(z.get("t", 0), "zoom")
     res["strip"] = strip(path, dur, out_png, labels) if out_png else None
     return res

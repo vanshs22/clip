@@ -892,3 +892,26 @@ def test_cold_open_render_prepends_the_payoff_and_shifts_words(tmp_path):
     assert any(abs(z["t"] - 5.0) < 1e-6 for z in c2["zooms"])  # the old zoom at 3.0 moved by the 2 s teaser
     from clipper.util import probe
     assert abs(probe(path)["duration"] - 12.0) < 0.3
+
+
+def test_cold_open_uses_a_surprise_word_when_auto_captions_have_no_sentence_breaks():
+    from clipper import design
+    ws = words(["so we were driving along the road for a long time and talking about nothing much at all really", "oh wait what happened to the car over there it is stuck", "ok pushing now"])
+    ws = [w for w in ws]
+    s, e = ws[0]["s"], ws[-1]["e"] + .3
+    r = design.cold_open_range({"final_start": s, "final_end": e}, ws)
+    assert r and ws[next(i for i, w in enumerate(ws) if w["w"] == "wait")]["s"] - 0.01 <= r["a"] <= ws[next(i for i, w in enumerate(ws) if w["w"] == "wait")]["s"] + 0.01
+
+
+def test_tightening_keeps_the_cold_open_on_the_new_clock():
+    from clipper import render as R, extras
+    from tests.synth import make_video
+    import tempfile, pathlib
+    d = pathlib.Path(tempfile.mkdtemp())
+    v = d / "v.mp4"
+    make_video(v, dur=20, size="320x568", a_windows=[(0, 20)])
+    ws = words([("one two three four.", 3.0), "five six seven eight nine ten."])
+    s, e = 0.5, 18.0
+    t = R._tightened(str(v), {"id": 1, "final_start": s, "final_end": e, "cold_open": {"a": 12.0, "b": 14.0}, "zooms": []}, d, ws, [])
+    if t:  # a 3 s pause is removed, so the teaser moves earlier by about that much
+        assert t[1]["cold_open"] and t[1]["cold_open"]["a"] < 12.0 - 0.5

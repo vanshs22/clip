@@ -347,7 +347,13 @@ def attention(x, R_):
         dur = c["final_end"] - c["final_start"] - float(c.get("tightened_s") or 0)
         hook = (c.get("hook_text") or c.get("title")) if c.get("headline") in (True, "auto") else c.get("headline")
         sfx = extras.sfx_events(c, hook) if c.get("sfx") else []
-        res = AT.review(f, dur, x.cw(c), c["final_start"], c.get("zooms") or [], sfx, c.get("cues") or [], (dur if c.get("headline_full") else 3.0) if hook else 0.0,
+        cwords = x.cw(c)
+        try:  # a viewer sees caption GROUPS appear, not every word
+            st = captions.style(captions.effective_style((c.get("caption") or {}).get("style") or x.j.opts.get("style"), x.plan.get("profile") or "", c))
+            cwords = [ch[0] for ch in captions.chunks(captions.prepare(cwords, st, c.get("caption")), st)]
+        except Exception:
+            pass
+        res = AT.review(f, dur, cwords, c["final_start"], c.get("zooms") or [], sfx, c.get("cues") or [], (dur if c.get("headline_full") else 3.0) if hook else 0.0,
                         x.j.p("review", "attention", f"clip_{c['id']:02d}.png"))
         c["attention"] = res["stats"]
         for sev, code, t, prob, fix in res["findings"]:

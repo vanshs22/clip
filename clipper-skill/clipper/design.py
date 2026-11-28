@@ -1,7 +1,9 @@
 """Edit design for ONE clip: where the zooms, pushes, jump cuts, sound effects and music go. Rules, not taste: every placement has a reason the user can read.
 Sparing by design (research and every editor agree: too many effects read as noise): at most one event per ~8 s, none in the first 1.5 s, none within
 1.5 s of a scene cut (the renderer also drops those), a push only on the payoff. The model may rewrite the result with `clipper design JOB N --set FILE`."""
+import re
 from . import boundaries as B, extras, music
+from .captions import POWER
 
 MAX_EVENTS, MIN_GAP, FIRST_FREE = 4, 6.0, 1.5
 KINDS = {"zoom": {"amt": 1.10, "dur": 1.6, "ramp": 0.30}, "push": {"amt": 1.18, "dur": 2.0, "ramp": 0.12}}
@@ -11,6 +13,7 @@ def _zoom(kind, t):
     return {"t": round(t, 2), "kind": kind, **KINDS[kind]}
 
 
+SURPRISE = re.compile(r"(\bwait\b|\bwhat\b|\bno way\b|\bomg\b|\bbro\b|\bhold on\b|\bwtf\b|अरे|ओए|एक मिनट|क्या हो गया|नहीं नहीं|हे भगवान|अबे|\bहै ना\b)", re.I)
 COLD_MIN, COLD_MAX, COLD_AFTER = 1.2, 3.0, 6.0   # teaser length bounds (s); the peak must sit at least COLD_AFTER into the clip or the opening already is the payoff
 
 
@@ -19,14 +22,32 @@ def cold_open_range(clip, words, peak=None):
     already opens on its peak or has no usable peak. Prefers the sentence that holds the peak; otherwise the words around it."""
     s, e = clip["final_start"], clip["final_end"]
     peak = clip.get("peak") if peak is None else peak
+    if peak is not None and s <= peak < s + COLD_AFTER:
+        return None  # the clip already opens on its peak
     if peak is None or not (s + COLD_AFTER <= peak <= e - 1.0):
-        return None
+        peak = s + 0.6 * (e - s)  # no usable peak signal: score candidates by their words alone, centred late in the clip
     cw = [w for w in words if s - 0.01 <= w["s"] < e - 0.05]
     if not cw:
         return None
+    best, best_sc = None, 0.0
     for a, b in B.sentences(cw):
-        if cw[a]["s"] - 0.05 <= peak <= cw[b]["e"] + 0.3 and COLD_MIN <= cw[b]["e"] - cw[a]["s"] <= COLD_MAX:
-            return {"a": round(cw[a]["s"], 3), "b": round(cw[b]["e"] + 0.05, 3)}
+        t0, t1 = cw[a]["s"], cw[b]["e"]
+        if t0 < s + COLD_AFTER or not (COLD_MIN <= t1 - t0 <= COLD_MAX) or t1 > e - 1.0:
+            continue
+        txt = " ".join(w["w"] for w in cw[a:b + 1])
+        sc = 2.0 * bool(re.search(r"[!?]", txt)) + 2.0 * bool(SURPRISE.search(txt)) + sum(1 for w in cw[a:b + 1] if POWER.match(w["w"].strip(".,!?")))
+        sc += 2.0 * (t0 - 0.3 <= peak <= t1 + 0.3) + max(0.0, 1.0 - abs((t0 + t1) / 2 - peak) / 6.0)
+        if sc > best_sc:
+            best, best_sc = (t0, t1), sc
+    for k, w in enumerate(cw):  # auto-captions have no punctuation, so sentences run long: a surprise word opens its own COLD_MAX window
+        if SURPRISE.search(w["w"]) and w["s"] >= s + COLD_AFTER and w["s"] + COLD_MIN <= e - 1.0:
+            nxt = [x for x in cw[k:] if x["e"] <= w["s"] + COLD_MAX]
+            t0, t1 = w["s"], nxt[-1]["e"]
+            sc = 3.0 + max(0.0, 1.0 - abs((t0 + t1) / 2 - peak) / 12.0)
+            if t1 - t0 >= COLD_MIN and sc > best_sc:
+                best, best_sc = (t0, t1), sc
+    if best and best_sc >= 2.0:
+        return {"a": round(best[0], 3), "b": round(best[1] + 0.05, 3)}
     lo = next((w for w in cw if w["e"] >= peak - 0.6), None)
     hi = [w for w in cw if w["s"] <= peak + 1.6 and (lo is None or w["s"] >= lo["s"])]
     if lo is None or not hi:
