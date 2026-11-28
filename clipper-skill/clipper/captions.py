@@ -7,7 +7,7 @@ from .boundaries import END
 W, H = 1080, 1920
 FONTS = Path(__file__).parent / "fonts"
 WHITE, YELLOW, BLACK, GREEN, CYAN, ORANGE, PINK, GREY = "&H00FFFFFF", "&H0000E5FF", "&H00000000", "&H0055FF55", "&H00FFE600", "&H000080FF", "&H00B469FF", "&H00C8C8C8"  # &HAABBGGRR
-FONT_FAMILIES = {"Poppins ExtraBold", "Poppins", "Poppins Medium", "Anton", "Bebas Neue"}  # families present in clipper/fonts
+FONT_FAMILIES = {"Poppins ExtraBold", "Poppins", "Poppins Medium", "Anton", "Bebas Neue", "Noto Sans Devanagari"}  # families present in clipper/fonts
 # mode: pop = whole chunk, active word recoloured | karaoke = \kf fill | plain = no highlight | speaker = plain, colour by who speaks | type = words appear one by one
 # border: 1 = outline+shadow, 3 = opaque box.  pos: bottom margin (px of 1920); anim: none | pop (scale-in) | fade
 BASE = dict(font="Poppins ExtraBold", size=80, primary=WHITE, hi=YELLOW, outline_color=BLACK, outline=6, shadow=0, border=1, box_color="&H80000000",
@@ -66,7 +66,7 @@ def font_file(name):
     """Bundled font file for a family name ("Poppins ExtraBold" -> Poppins-ExtraBold.ttf, "Anton" -> Anton-Regular.ttf)."""
     key = re.sub(r"\s+", "", name).lower()
     for f in sorted(FONTS.glob("*.ttf")):
-        if f.stem.lower().replace("-", "") == key or f.stem.lower().replace("-regular", "").replace("-", "") == key:
+        if f.stem.lower().replace("-", "") == key or f.stem.lower().replace("-regular", "").replace("-", "") == key or f.stem.lower().replace("-bold", "").replace("-", "") == key:
             return f
     return None
 
@@ -320,6 +320,8 @@ def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=Non
     hook: headline text shown in a box at the top for the first 3 s. progress: clip duration in s -> a thin bar along the bottom that fills over the clip.
     cap: the clip's caption dict (emphasis/emoji flags and the model's edits)."""
     p = style(preset, style_file) if not isinstance(preset, dict) or "font_is_system" not in preset else preset
+    if any(re.search(r"[\u0900-\u097F]", w["w"]) for w in words):  # Devanagari: Poppins/Anton have no such glyphs (tofu boxes); the bundled Noto face covers it and Latin
+        p = {**p, "font": "Noto Sans Devanagari", "bold": 1, "upper": False, "font_is_system": False}
     size, mv = int(p["size"] * scale), max(p["mv"], (safe or {}).get("bottom", 0)) + y_offset  # never under the platform UI band
     side = max(80, (safe or {}).get("side", 0))
     base = p["hi"] if p["mode"] == "karaoke" else p["primary"]

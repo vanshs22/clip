@@ -140,9 +140,11 @@ def cmd_judge(a):
     src, cd = jload(j.p("source.json")), jload(j.p("candidates.json"))
     words = jload(j.p("transcript.json"))["words"]
     chat = ingest.load_chat(src["chat"]) if src.get("chat") else []
-    pk = JG.packet(words, cd["candidates"], int(j.opts.get("clips") or 10), j.id, chat, cd.get("profile"))
+    pk = JG.packet(words, cd["candidates"], int(j.opts.get("clips") or 10), j.id, chat, cd.get("profile"), jload(j.p("signals.json"), {}) or {})
     jsave(pk_path, pk)
-    if a.frames:
+    # gaming/sports/event candidates and unreliable transcripts are judged WITH frames by default: the words are the weakest evidence there (use --no-frames to skip)
+    want_frames = a.frames or (not a.no_frames and (cd.get("profile") in ("gaming", "sports") or any(c.get("kind") == "event" or c.get("frames_first") for c in pk["candidates"])))
+    if want_frames:
         from . import extras
         for c in pk["candidates"]:
             c["frames"] = extras.frame_strip(src["path"], c["start"], c["end"], j.p("judge", f"{c['key']}.png"), label=f"KEY {c['key']}  {hms(c['start'])}-{hms(c['end'])}")
@@ -305,7 +307,7 @@ def cmd_edit(a):
         focus_x=a.focus_x, drop=a.drop or None, broll_dir=a.broll_dir, no_broll=a.no_broll or None, music=a.music, music_db=a.music_db,
         audio=a.audio, upscale=a.upscale, interpolate=a.interpolate or None, zooms_clear=a.no_zooms or None, logo=a.logo, fade=a.fade or None,
         regions={k: getattr(a, k) for k in LAY.REGIONS if getattr(a, k)} or None, pct=a.layout_pct, swap=a.swap or None, filler=a.filler, card=a.card, hook=a.hook,
-        progress=a.progress or None, end_sentences=a.end_sentences, sfx=a.sfx, tighten=a.tighten, start_sentences=a.start_sentences, complete=a.complete or None).items() if v is not None}
+        progress=a.progress or None, end_sentences=a.end_sentences, sfx=a.sfx, tighten=a.tighten, captions_trust=a.captions_trust, start_sentences=a.start_sentences, complete=a.complete or None).items() if v is not None}
     if a.zoom_at is not None:
         ops["zoom_add"] = {"t": a.zoom_at, "dur": a.zoom_for, "amt": a.zoom_amt}
     c = J.edit_clip(j, a.clip, ops)
@@ -729,7 +731,7 @@ def main(argv=None):
     s.add_argument("--auto-polish", action="store_true", help="(default on) accepted for compatibility")
     s.set_defaults(f=cmd_run)
     s = sp.add_parser("judge", help="the IDE model scores the candidates: writes judge/packet.json; --submit FILE applies the model's scores")
-    s.add_argument("job"), s.add_argument("--submit", metavar="FILE"), s.add_argument("--order", metavar="FILE", help='{"order":[key,...]} best first: head-to-head ranking of the finalists'), s.add_argument("--frames", action="store_true", help="also write a labelled frame strip per candidate and contact sheets (for event/gaming clips)"), s.add_argument("--reset", action="store_true", help="forget all scores and carried-over edits (drops, captions, layouts) and start the judging over")
+    s.add_argument("job"), s.add_argument("--submit", metavar="FILE"), s.add_argument("--order", metavar="FILE", help='{"order":[key,...]} best first: head-to-head ranking of the finalists'), s.add_argument("--no-frames", action="store_true", help="skip the default frame strips for gaming/event/unreliable-transcript candidates"), s.add_argument("--frames", action="store_true", help="also write a labelled frame strip per candidate and contact sheets (for event/gaming clips)"), s.add_argument("--reset", action="store_true", help="forget all scores and carried-over edits (drops, captions, layouts) and start the judging over")
     s.set_defaults(f=cmd_judge)
     s = sp.add_parser("captions", help="show a clip's captions / apply the model's edits (fix text, emphasis words, emoji)")
     s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--set", metavar="FILE"), s.add_argument("--clear", action="store_true")
@@ -766,7 +768,7 @@ def main(argv=None):
     s = sp.add_parser("edit")
     s.add_argument("job"), s.add_argument("clip", type=int)
     s.add_argument("--start-shift", type=float), s.add_argument("--end-shift", type=float)
-    s.add_argument("--tighten", choices=["on", "off"], help="jump-cut pauses longer than 0.8 s inside the clip (default off; look at the result)"), s.add_argument("--sfx", choices=["on", "off"], help="a synthesised pop at the headline and a whoosh before each punch-in (default off)"), s.add_argument("--end-sentences", type=int, help="+N adds N sentences at the end (ending not finished / payoff cut), -N removes N")
+    s.add_argument("--captions-trust", choices=["on", "off"], help="vouch for a clip whose transcript was flagged unreliable: automatic captions go back on"), s.add_argument("--tighten", choices=["on", "off"], help="jump-cut pauses longer than 0.8 s inside the clip (default off; look at the result)"), s.add_argument("--sfx", choices=["on", "off"], help="a synthesised pop at the headline and a whoosh before each punch-in (default off)"), s.add_argument("--end-sentences", type=int, help="+N adds N sentences at the end (ending not finished / payoff cut), -N removes N")
     s.add_argument("--start-sentences", type=int, help="-N pulls N earlier sentences in (needs setup), +N drops N from the front")
     s.add_argument("--complete", action="store_true", help="finish a cut-off thought and any question's answer at the end")
     s.add_argument("--captions", choices=STYLE_CHOICES), s.add_argument("--caption-scale", type=float), s.add_argument("--caption-y", type=int, help="move captions up (+) or down (-) by N px of 1920 (they hide a face / sit under the platform UI)")

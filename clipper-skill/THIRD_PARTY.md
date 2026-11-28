@@ -14,7 +14,7 @@ stage/gate/critic structure. If you vendor code from any of them, follow their l
 | SpeechBrain ECAPA-TDNN (VoxCeleb) | speaker voice embeddings | Apache-2.0 | `models_manifest.json` |
 | PANNs (Cnn14) + AudioSet labels | sound events | model: see Zenodo 3987831; labels CC BY 4.0 | `models_manifest.json` |
 | RapidOCR | on-screen text | Apache-2.0 | |
-| Poppins, Anton, Bebas Neue fonts | caption fonts bundled in `clipper/fonts` | SIL Open Font License 1.1 (texts in that folder) | |
+| Poppins, Anton, Bebas Neue, Noto Sans Devanagari fonts | caption fonts bundled in `clipper/fonts` (Noto: (c) The Noto Project Authors) | SIL Open Font License 1.1 (texts in that folder) | |
 | Real-ESRGAN / RIFE ncnn CLIs | OPT-IN upscaling / interpolation, not bundled | BSD-3 / MIT | |
 | Twemoji 72x72 PNGs (jdecked/twemoji) | caption emoji, `clipper/emoji/` | CC-BY 4.0, (c) Twitter, Inc and other contributors; 256x256 PNGs rendered from the Twemoji SVGs with resvg (MIT/Apache-2.0, build-time only, `scripts/build_emoji.py`); licence text in `clipper/emoji/LICENSE-GRAPHICS.txt` | attribution required: kept here and in that file |
 | Twitch / Kick public chat endpoints | VOD + live chat as a moment signal | their terms; unofficial endpoints | can change; used read-only, rate-limited |

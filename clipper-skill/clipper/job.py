@@ -167,7 +167,7 @@ def run(j, stop_after="qc", log=print):
     return next_step(j)
 
 
-EDIT_KEYS = {"music_entry", "design", "tighten", "sfx", "caption_y", "start_sentences", "end_sentences", "complete", "start_shift", "end_shift", "captions", "caption_scale", "zoom", "layout", "focus_x", "drop", "broll_dir", "no_broll", "music",
+EDIT_KEYS = {"captions_trust", "music_entry", "design", "tighten", "sfx", "caption_y", "start_sentences", "end_sentences", "complete", "start_shift", "end_shift", "captions", "caption_scale", "zoom", "layout", "focus_x", "drop", "broll_dir", "no_broll", "music",
              "music_db", "audio", "upscale", "interpolate", "zooms_clear", "zoom_add", "logo", "fade", "regions", "pct", "swap", "filler", "hook", "progress",
              "caption_edits", "caption_emoji", "caption_emphasis", "layout_proposal", "layout_approve", "layout_reject", "card"}
 
@@ -235,6 +235,8 @@ def edit_clip(j, cid, ops):
         c["music"] = _music_from(ops["music_entry"])
     if "tighten" in ops:  # remove pauses over 0.8 s inside the clip (jump cuts); opt-in
         c["tighten"] = ops["tighten"] == "on"
+    if "captions_trust" in ops:  # the user (or you, after fixing the words) vouches for this clip's text: automatic captions go back on
+        c["captions_trust"] = ops["captions_trust"] == "on"
     if "sfx" in ops:  # synthesised pop at the headline + whoosh before each punch-in (opt-in)
         c["sfx"] = ops["sfx"] == "on"
     if "caption_y" in ops:  # px: + moves the captions UP (bottom margin grows), - down; clamped so they stay on the frame
@@ -381,8 +383,9 @@ def _signals(j, o):
     with cf.ThreadPoolExecutor(5) as ex:  # independent ffmpeg/model passes over the same file: run side by side (wall time = the slowest, not the sum)
         f_audio = ex.submit(S.audio_rms, src["path"], d) if has_a else None
         f_vis = ex.submit(S.visual_pass, src["path"], d) if vid else None  # cuts + motion from a single decode
-        f_events = ex.submit(S.audio_events, src["path"], d) if has_a else None
-        f_ocr = ex.submit(S.ocr_series, src["path"], d) if vid else None
+        grp, ocr_hits = {}, {}
+        f_events = ex.submit(S.audio_events, src["path"], d, 5, 48, grp) if has_a else None
+        f_ocr = ex.submit(S.ocr_series, src["path"], d, 5, ocr_hits) if vid else None
         audio = [x + 90 for x in f_audio.result()] if f_audio else []
         cutd, cuts, motion, detail = f_vis.result() if f_vis else ([], [], [], [])
         visual = S.fuse_visual(motion, cutd) if f_vis else []
@@ -396,7 +399,7 @@ def _signals(j, o):
         chat_info["aligned_shift_s"] = shift
     sig = {"speech": S.text_series(words, d), "audio": audio, "visual": visual, "chat": chat_s, "heat": S.heat_series(src.get("heatmap"), d), "events": events, "ocr": ocr,
            "clips": S.clips_series(jload(src["viewer_clips"], []), d) if src.get("viewer_clips") else []}
-    jsave(j.p("signals.json"), {**sig, "cuts": cuts, "detail": detail, "chat_spikes": S.spikes(sig["chat"], min_abs=8) if chat else [], "chat_info": chat_info,
+    jsave(j.p("signals.json"), {**sig, "event_groups": {g: [round(x, 3) for x in v] for g, v in grp.items()}, "ocr_hits": {str(k): v for k, v in ocr_hits.items()}, "cuts": cuts, "detail": detail, "chat_spikes": S.spikes(sig["chat"], min_abs=8) if chat else [], "chat_info": chat_info,
                                 "models": [m for m, k in (("PANNs", "events"), ("RapidOCR", "ocr")) if any(sig[k])]})
 
 
@@ -425,7 +428,7 @@ def auto_zoom(c, layout):
     return [{"t": round(t, 2), "dur": 2.0, "amt": 1.12}] if ok else []
 
 
-CARRY = ("caption", "layout", "regions", "pct", "swap", "filler", "layout_proposal", "headline", "card", "progress", "zoom", "focus_x", "dropped", "broll", "music", "audio", "interpolate", "logo", "fade")
+CARRY = ("captions_trust", "caption", "layout", "regions", "pct", "swap", "filler", "layout_proposal", "headline", "card", "progress", "zoom", "focus_x", "dropped", "broll", "music", "audio", "interpolate", "logo", "fade")
 
 
 def _select(j, o):
@@ -443,6 +446,9 @@ def _select(j, o):
         c["final_end"] = round(min(c["final_end"], dur), 3)
         if c["final_end"] - c["final_start"] < 3:
             c["issues"] = list(c.get("issues", [])) + ["clipped_by_media_end"]
+    from . import reliability
+    for c in top:  # is the text under this clip worth captioning? (looped / low-confidence recogniser output is not)
+        c["transcript"] = reliability.window_reliability(words, c["final_start"], c["final_end"])
     layout = score.PROFILES.get(prof, score.PROFILES["auto"])["layout"]
     clips = [{**c, "id": i + 1, "key": judge.key(c), "caption": {"style": None, "scale": 1.0}, "layout": layout, "zoom": None, "focus_x": None, "upscale": o["upscale"],
               "zooms": auto_zoom(c, layout)} for i, c in enumerate(top)]  # style None = the job default, resolved at render time

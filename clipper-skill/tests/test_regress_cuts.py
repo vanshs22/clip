@@ -566,3 +566,64 @@ def test_recogniser_loops_are_collapsed_and_titles_do_not_prime_whisper():
     ws = [{"w": w, "s": float(i), "e": i + .5} for i, w in enumerate("ये ये ये ये ये ये no no no GAMEPLAY GAMEPLAY GAMEPLAY GAMEPLAY ok".split())]
     assert [w["w"] for w in T.dedupe_repeats(ws)] == ["ये", "ये", "ये", "no", "no", "no", "GAMEPLAY", "GAMEPLAY", "GAMEPLAY", "ok"]   # a loop is cut to 3, "no no no" survives
     assert T.vocab_prompt("MY FIRST MISSION GAMEPLAY", "Techno Gamerz", ["KEKW"]) == "Techno Gamerz, KEKW"
+
+
+# ------------------------------------------------------------ transcript reliability (found on real Hindi gameplay: Whisper looped on game audio)
+def _looped_words():
+    ws = [{"w": "ये", "s": i * 0.3, "e": i * 0.3 + .25, "p": 0.4} for i in range(60)]
+    from clipper import transcribe as T
+    return T.dedupe_repeats(ws, 3)
+
+
+def test_reliability_flags_loops_low_confidence_and_inhuman_speed_but_not_normal_speech():
+    from clipper import reliability as RL
+    bad = _looped_words()
+    r = RL.window_reliability(bad, 0, 20)
+    assert r["unreliable"] and any("loop" in x or "repeat" in x for x in r["reasons"]), r
+    ok = words(["Honestly I did not expect that to work at all.", "Then the whole car just exploded in front of us."], pause=0.4)
+    assert not RL.window_reliability(ok, 0, 20)["unreliable"]
+    guess = [{**w, "p": 0.2} for w in ok]
+    assert RL.window_reliability(guess, 0, 20)["unreliable"]
+    fast = [{"w": f"w{i}", "s": i * 0.1, "e": i * 0.1 + .08, "p": 0.9} for i in range(100)]
+    assert any("words/s" in x for x in RL.window_reliability(fast, 0, 10)["reasons"])
+    assert RL.window_reliability([], 0, 10)["words"] == 0 and not RL.window_reliability([], 0, 10)["unreliable"]
+
+
+def test_judge_packet_sends_unreliable_text_frames_first():
+    from clipper import judge as JG
+    bad = _looped_words()
+    c = {**B.refine(bad, 0, len(bad) - 1, min_s=0), "kind": "speech", "score": .5, "peak": 5, "hook": .3}
+    item = JG.packet(bad, [c], 1)["candidates"][0]
+    assert item["frames_first"] is True and item["transcript"]["unreliable"]
+
+
+def test_devanagari_captions_use_the_bundled_noto_face_and_measure_with_it():
+    from clipper import captions as C
+    ws = [{"w": w, "s": i * .4, "e": i * .4 + .35} for i, w in enumerate("मैंने देखा कि GTA में गाड़ी उड़ गई".split())]
+    ass = C.build(ws, 0.0, "bold_pop")
+    assert "Noto Sans Devanagari" in ass and "Poppins" not in ass.split("[Events]")[0].split("Style: Default,")[1].split(",")[0]
+    p = {**C.style("bold_pop"), "font": "Noto Sans Devanagari", "upper": False}
+    assert C.font_file("Noto Sans Devanagari") and C.text_width("मैंने देखा", p, 80) > 100
+    assert "Noto Sans Devanagari" not in C.build([{"w": "plain", "s": 0, "e": .3}], 0.0, "bold_pop")
+
+
+# ------------------------------------------------------------ judge sees a readable events timeline
+def test_events_timeline_reports_unusual_peaks_sounds_and_on_screen_words():
+    from clipper import judge as JG
+    n = 200
+    audio = [10.0 + (i % 5) * 0.2 for i in range(n)]
+    audio[120] = 80.0                                   # one real spike
+    sig = {"audio": audio, "event_groups": {"gunfire": [0.0] * 100 + [0.0] * 20 + [0.7] + [0.0] * 79, "laughter": [0.1] * n}, "ocr_hits": {"125": ["wasted"], "30": ["victory"]}}
+    c = {"final_start": 100.0, "final_end": 140.0}
+    ev = JG.events_timeline(c, sig)
+    assert any("AUDIO spike" in e and e.startswith("[+20.0s]") for e in ev), ev
+    assert any("SOUND: gunfire" in e and "p=0.70" in e for e in ev) and any("ON SCREEN: wasted" in e and e.startswith("[+25.0s]") for e in ev)
+    assert not any("victory" in e or "laughter" in e for e in ev)       # outside the window / below threshold
+    assert ev == sorted(ev, key=lambda x: float(x[3:x.index("s]")]))
+    pk = JG.packet(words(["Some words here to carry the packet."]), [{**B.refine(words(["Some words here to carry the packet."]), 0, 6, min_s=0), "kind": "speech", "score": .5, "peak": 120, "hook": .3, "final_start": 100.0, "final_end": 140.0}], 1, sig=sig)
+    assert pk["candidates"][0]["events"]
+
+
+def test_sound_groups_use_audioset_names():
+    assert "Explosion" in S.SOUND_GROUPS["impact"] and "Machine gun" in S.SOUND_GROUPS["gunfire"] and "Tire squeal" in S.SOUND_GROUPS["vehicle"]
+    assert S.OCR_WORDS.search("MISSION PASSED") and S.OCR_WORDS.search("you got WASTED")

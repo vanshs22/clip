@@ -23,6 +23,8 @@ def dedupe_repeats(words, max_run=3):
         last = k
         if run <= max_run:
             out.append(w)
+        elif run == max_run + 1 and out:
+            out[-1] = {**out[-1], "lc": 1}  # a loop was cut right here: reliability.py reads this mark
     return out
 
 

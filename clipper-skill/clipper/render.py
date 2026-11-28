@@ -308,6 +308,9 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
     cap = clip.get("caption") or {}
     sty = cap.get("style") or opts.get("style") or "auto"  # clip override > job default
     sty = captions.effective_style(sty, opts.get("profile") or "", clip, bool((spk or {}).get("reliable")))  # `auto` -> this clip's preset; the RESULT is what the cache key sees
+    skip_caps = bool((clip.get("transcript") or {}).get("unreliable")) and not cap.get("edits") and not clip.get("captions_trust")
+    if skip_caps:  # never caption with looped/low-confidence text: no captions until the words are fixed (`captions --set`) or vouched for (`edit --captions-trust on`)
+        sty = "none"
     sfile = opts.get("style_file")
     spec = {k: clip.get(k) for k in ("final_start", "final_end", "layout", "zoom", "zooms", "focus_x", "id", "broll", "music", "audio", "upscale", "interpolate",
                                      "regions", "pct", "swap", "filler", "headline", "progress", "card", "sfx", "tight_key")}
@@ -382,7 +385,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
         a0 = ss if inp == os.path.abspath(src) else 0.0
         inp = str(upscale.interpolate_clip(inp, a0, a0 + dur, out_dir, vinfo["fps"]))
         ss, vinfo = 0.0, probe(inp)
-    clip["warn"] = ["low_res_source"] if low else []
+    clip["warn"] = (["low_res_source"] if low else []) + (["captions_withheld_unreliable_transcript"] if skip_caps else [])
     enc = encoder()
     qual = {"preset": "veryfast", "crf": 28} if draft else (opts.get("quality") or {"preset": "medium", "crf": 20})
     extra, broll = [], [b for b in clip.get("broll") or [] if b["t"] + b["dur"] <= dur and os.path.exists(b["file"])]

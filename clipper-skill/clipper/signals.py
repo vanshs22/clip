@@ -171,7 +171,7 @@ import subprocess
 from .util import percentile_rank
 
 EVENT_LABELS = {"Laughter", "Giggle", "Snicker", "Chuckle, chortle", "Belly laugh", "Applause", "Cheering", "Crowd", "Screaming", "Shout", "Yell", "Whoop", "Explosion", "Gunshot, gunfire"}
-OCR_WORDS = re.compile(r"\b(victory|defeat|win(ner)?|kill(s|ed)?|goal|score[sd]?|ace|clutch|gg|round|knockout|k\.?o\.?|final|eliminated|checkmate|epic|new record)\b", re.I)
+OCR_WORDS = re.compile(r"\b(wasted|busted|mission passed|mission failed|you died|game over|wanted|level up|checkpoint|headshot|knocked|victory|defeat|win(ner)?|kill(s|ed)?|goal|score[sd]?|ace|clutch|gg|round|knockout|k\.?o\.?|final|eliminated|checkmate|epic|new record)\b", re.I)
 
 
 def motion_series(path, duration):
@@ -233,13 +233,23 @@ def fuse_visual(motion, cuts):
     return [a + b for a, b in zip(percentile_rank(motion), percentile_rank(cuts))]
 
 
+SOUND_GROUPS = {  # AudioSet class names pooled into what a game/stream moment sounds like; judged against the video's own level, like every other signal
+    "laughter": {"Laughter", "Giggle", "Snicker", "Chuckle, chortle", "Belly laugh"},
+    "crowd": {"Applause", "Cheering", "Crowd", "Whoop", "Hubbub, speech noise, speech babble"},
+    "shout": {"Screaming", "Shout", "Yell", "Whimper"},
+    "impact": {"Explosion", "Boom", "Smash, crash", "Breaking", "Glass", "Shatter", "Thump, thud"},
+    "gunfire": {"Gunshot, gunfire", "Machine gun", "Fusillade", "Artillery fire", "Cap gun"},
+    "vehicle": {"Skidding", "Tire squeal", "Car passing by", "Siren", "Police car (siren)", "Ambulance (siren)", "Engine", "Accelerating, revving, vroom"},
+}
+
+
 def event_scores(rows, labels, wanted=EVENT_LABELS):
     """rows: per-window class probabilities; labels: class names. -> max probability over the 'exciting' classes."""
     idx = [i for i, l in enumerate(labels) if l in wanted]
     return [max((row[i] for i in idx), default=0.0) for row in rows]
 
 
-def audio_events(path, duration, win=5, batch=48):
+def audio_events(path, duration, win=5, batch=48, groups=None):
     """Sound events (laughter, cheering, applause, screams...) with PANNs. Returns [] if panns-inference/numpy are missing.
     Verified on real audio (it tagged audience chuckling after a joke)."""
     try:
@@ -255,7 +265,7 @@ def audio_events(path, duration, win=5, batch=48):
         note_skipped("sound events (PANNs)", f"not installed: {e}")
         return []
     p = subprocess.Popen([ffmpeg(), "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", "32000", "-f", "f32le", "-"], stdout=subprocess.PIPE)
-    n, out = win * 32000 * 4, []
+    n, out, gout = win * 32000 * 4, [], {g: [] for g in SOUND_GROUPS} if groups is not None else {}
     while True:
         buf = p.stdout.read(n * batch)
         if len(buf) < n:
@@ -263,16 +273,23 @@ def audio_events(path, duration, win=5, batch=48):
         a = np.frombuffer(buf[: len(buf) // n * n], dtype=np.float32).reshape(-1, win * 32000)
         probs, _ = tagger.inference(a)
         out += event_scores(probs.tolist(), labels)
+        for g, names in gout.items():
+            gout[g] += event_scores(probs.tolist(), labels, names)
     p.wait()
-    s = [0.0] * (int(duration) + 1)
-    for i, x in enumerate(out):
-        for k in range(win):
-            if i * win + k < len(s):
-                s[i * win + k] = x
-    return s
+
+    def spread(vals):
+        s = [0.0] * (int(duration) + 1)
+        for i, x in enumerate(vals):
+            for k in range(win):
+                if i * win + k < len(s):
+                    s[i * win + k] = x
+        return s
+    if groups is not None:
+        groups.update({g: spread(v) for g, v in gout.items()})  # per-group probability series: "what" happened, for the judge's events timeline
+    return spread(out)
 
 
-def ocr_series(path, duration, every=5):
+def ocr_series(path, duration, every=5, hits=None):
     """On-screen text events (scoreboards, 'VICTORY', kill feeds) via RapidOCR on 1 frame / `every` s.
     Score = keyword hits + a little for text that changed. Returns [] if rapidocr is missing. Verified: reads on-screen text from real frames."""
     try:
@@ -289,6 +306,8 @@ def ocr_series(path, duration, every=5):
             txt = " ".join(r[1] for r in (res or []))
             toks = set(txt.lower().split())
             score = len(OCR_WORDS.findall(txt)) + 0.05 * len(toks - prev)
+            if hits is not None and OCR_WORDS.search(txt):
+                hits[k * every] = sorted({m.group(0).lower() for m in OCR_WORDS.finditer(txt)})  # WHICH words: the judge reads "ON SCREEN: wasted", not a number
             prev = toks
             for i in range(k * every, min(len(s), (k + 1) * every)):
                 s[i] = score

@@ -10,9 +10,9 @@ Everything but key/hook/payoff/emotion/value/shareability is optional. start_wor
 Weights below are starting points, not proven constants (tune them on labelled clips with `clipper bench`)."""
 import hashlib, json, re
 from pathlib import Path
-from . import boundaries as B
+from . import boundaries as B, reliability
 from .score import dedupe
-from .util import jload, jsave
+from .util import jload, jsave, percentile_rank
 
 FIELDS = ("hook", "payoff", "emotion", "value", "shareability")
 WEIGHTS = {"hook": .25, "payoff": .20, "emotion": .20, "shareability": .20, "value": .15}
@@ -37,6 +37,8 @@ RUBRIC = {
     "start_word / end_word": "optional word indices from THIS candidate's window if the clip should start later/end earlier/later; boundaries are re-snapped to complete sentences.",
     "start_ok / end_ok": "booleans, mandatory in practice: read the FIRST and LAST sentence of clip_words. start_ok=false if the clip opens mid-thought or on a word that needs the previous sentence; end_ok=false if it stops before the payoff, answer or last beat. A false is acted on: one sentence is added (setup in front / finish at the end) and re-checked.",
     "evidence": "each candidate carries `evidence` (strongest signal in standard deviations above its OWN local baseline) and `weak_evidence`: true means nothing in it rose clearly above ordinary variation, so a high score needs a reason you can quote from the words, chat or frames.",
+    "transcript / frames_first": "each text candidate carries `transcript` {unreliable, reasons, metrics}. unreliable=true (looping or low-confidence recogniser output) means: do not score the words; open the frame strip (`clipper judge JOB --frames`), judge what is on screen, write hook_text from it, and set start_ok/end_ok from the audio, not the text. Automatic captions are withheld for such clips until the words are fixed.",
+    "events (timeline)": "each candidate carries `events`: a text timeline of what happened inside it (audio/motion/chat/comment peaks unusual for THIS video, sounds the tagger heard, words the game wrote on screen). Quote it in `reason`; an empty timeline on a loud-looking clip is a reason to score low.",
     "events": "event candidates (no transcript, kind='event') can only be judged from signals/frames: score conservatively, run `clipper judge JOB --frames` to get a frame strip per candidate.",
 }
 
@@ -65,16 +67,58 @@ def chat_summary(chat, a, b, top=6):
             "top_tokens": [w for w, _ in sorted(tok.items(), key=lambda x: -x[1])[:top]]}
 
 
-def packet(words, cands, n, job=None, chat=None, profile=None):
+SERIES_EVENTS = {"audio": "AUDIO spike", "visual": "MOTION / SCENE-CUT burst", "chat": "CHAT burst", "comments": "COMMENTS point here", "heat": "MOST-REPLAYED part",
+                 "clips": "VIEWERS CLIPPED THIS", "speech": "EXCITED SPEECH"}
+
+
+def _peaks(vals, a, b, thr, min_gap=4):
+    """Local maxima of vals[a:b] at or above thr, at least min_gap apart: [(i, value)]."""
     out = []
+    for i in range(max(1, a), min(len(vals) - 1, b)):
+        if vals[i] >= thr and vals[i] >= vals[i - 1] and vals[i] >= vals[i + 1] and (not out or i - out[-1][0] >= min_gap):
+            out.append((i, vals[i]))
+    return out
+
+
+def events_timeline(c, sig, ranks=None, limit=10):
+    """What happened inside this candidate, as text a model can read (the model cannot hear or watch the whole video): audio/motion/chat/comment peaks that are
+    unusual FOR THIS VIDEO (95th percentile and up), what the sound tagger heard (laughter/crowd/shout/impact/gunfire/vehicle), and words the game wrote on screen.
+    -> ["[+12.0s] AUDIO spike (top 3%)", ...] relative to the clip start, in time order."""
+    a, b, ev = int(c["final_start"]), int(c["final_end"]) + 1, []
+    for name, label in SERIES_EVENTS.items():
+        v = sig.get(name)
+        if not v or not any(v):
+            continue
+        r = (ranks or {}).get(name) or percentile_rank(v)
+        if ranks is not None:
+            ranks[name] = r
+        for i, x in _peaks(r, a, b, 0.95):
+            ev.append((i, f"{label} (top {max(1, round((1 - x) * 100))}% of this video)"))
+    for g, v in (sig.get("event_groups") or {}).items():
+        for i, x in _peaks(v, a, b, 0.30):
+            ev.append((i, f"SOUND: {g} (p={x:.2f})"))
+    for t, wds in (sig.get("ocr_hits") or {}).items():
+        if a <= int(t) <= b:
+            ev.append((int(t), "ON SCREEN: " + ", ".join(wds)))
+    ev.sort()
+    return [f"[+{t - c['final_start']:.1f}s] {txt}" for t, txt in ev[:limit]]
+
+
+def packet(words, cands, n, job=None, chat=None, profile=None, sig=None):
+    out, ranks = [], {}
     for c in pool(cands, n):
         item = {"key": key(c), "kind": c.get("kind", "speech"), "start": c["final_start"], "end": c["final_end"], "duration": round(c["final_end"] - c["final_start"], 1),
                 "local_score": c["score"], "local_hook": c.get("hook"), "signals": c.get("signals"), "evidence": c.get("evidence"), "weak_evidence": c.get("weak_evidence"), "boundary_issues": c.get("issues", []), "peak_t": c.get("peak")}
         if chat:
             item["chat"] = chat_summary(chat, c["final_start"], c["final_end"])
+        if sig:
+            item["events"] = events_timeline(c, sig, ranks)
         if c.get("kind") != "event" and words:
             a, b = c["final_words"]
             lo, hi = max(0, a - PAD_WORDS), min(len(words) - 1, b + PAD_WORDS)
+            item["transcript"] = reliability.window_reliability(words, c["final_start"], c["final_end"])
+            if item["transcript"]["unreliable"]:
+                item["frames_first"] = True  # the words below are probably noise: judge from the frames (clipper judge --frames), cite what you SEE, write hook_text from the picture
             item["edge_word_confidence"] = [words[a].get("p"), words[b].get("p")]  # < 0.4 at a cut: the recogniser guessed; check that edge before scoring start_ok/end_ok
             item["window"] = [lo, hi]
             item["clip_words"] = [a, b]
