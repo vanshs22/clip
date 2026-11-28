@@ -88,6 +88,11 @@ def cut(x, R_):
         if head > 0.8:
             R_.add(c, "minor", "dead_head", f"{head:.1f}s of nothing before the first word", f"first word at +{head:.1f}s", "<= 0.5s lead-in",
                    "start later", "Come in on the first breath, not before it.", t=0, edit={"start_shift": round(head - 0.25, 2)})
+        for side, w in (("first", ws[0]), ("last", ws[-1])):  # the engine trusts the edge words; a word the recogniser was unsure of may be wrong or mistimed
+            if w.get("p", 1.0) < 0.4:
+                R_.add(c, "minor", "low_confidence_edge", f"The {side} word '{w['w']}' was recognised with confidence {w['p']:.2f}", f"word probability {w['p']:.2f}", ">= 0.4 at both cuts",
+                       "listen to the edge; fix the word in the captions or move the cut one sentence", "A cut on a guessed word may land inside the real one.",
+                       t=round(w["s"] - c["final_start"], 1), target="transcript")
         first = " ".join(w["w"] for w in ws[:4])
         if FILLER.match(first):
             nxt = next((a for a, b in x.sents if ws[0]["s"] + 0.3 < x.words[a]["s"] < ws[0]["s"] + 15

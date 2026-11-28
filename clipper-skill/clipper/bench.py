@@ -12,6 +12,31 @@ def _iou(a, b):
     return max(0.0, i) / (max(a[1], b[1]) - min(a[0], b[0]))
 
 
+def edge_metrics(src, clips, words):
+    """What the user cares about most, measured on the SOURCE audio at each planned cut: word_cut_rate = share of clips with speech-level energy right at
+    either edge (a word cut in half); ending_complete_rate = share whose last word ends a sentence and is not an unanswered question; tail_seconds = mean
+    silence/non-speech kept after the last word. Needs the source file; every metric is None when it cannot be read."""
+    from . import boundaries as B, edges
+    cut = done = 0
+    tails, n = [], 0
+    for c in clips:
+        f = c.get("final_words")
+        if not f or c.get("kind") == "event" or not words:
+            continue
+        n += 1
+        last = words[f[1]]
+        done += bool(B.END.search(last["w"])) and not B.QUESTION.search(last["w"])
+        tails.append(max(0.0, c["final_end"] - last["e"]))
+        bad = False
+        for side, t in (("start", c["final_start"]), ("end", c["final_end"])):
+            x = edges.pcm(src, max(0.0, t - 1.5), 3.0)
+            bad = bad or (x is not None and edges.speech_at_edge(x, 16000, t - max(0.0, t - 1.5), side))
+        cut += bad
+    if not n:
+        return {"word_cut_rate": None, "ending_complete_rate": None, "tail_seconds": None}
+    return {"word_cut_rate": round(cut / n, 3), "ending_complete_rate": round(done / n, 3), "tail_seconds": round(sum(tails) / len(tails), 2)}
+
+
 def score_plan(clips, refs, thr=0.5):
     """recall: refs matched by a selected clip (IoU >= thr). precision: selected clips that match a ref. start_err/end_err: mean abs seconds on matched.
     issue_rate: clips failing the boundary validator. incomplete_rate: clips that start/end mid-sentence. duplicates: selected pairs overlapping > 30%.
@@ -40,10 +65,26 @@ def run(golden, root="clipper-bench", n=None):
         j = J.create(e["video"], root, clips=n or max(10, len(e["refs"]) * 2), mode="disabled", profile=e.get("profile", "auto"),
                      transcript=e.get("transcript"), chat=e.get("chat"), speakers="off")
         J.run(j, "select", log=lambda *_: None)
-        rows.append({"video": e["video"], "type": e.get("type", e.get("profile", "auto")), **score_plan(jload(j.p("plan.json"))["clips"], e["refs"])})
+        plan = jload(j.p("plan.json"))["clips"]
+        rows.append({"video": e["video"], "type": e.get("type", e.get("profile", "auto")), **score_plan(plan, e["refs"]),
+                     **edge_metrics(jload(j.p("source.json"))["path"], plan, jload(j.p("transcript.json"))["words"])})
     by = {}
     for r in rows:
         by.setdefault(r["type"], []).append(r)
     cov = {t: {"videos": len(v), "refs": sum(x["n_refs"] for x in v)} for t, v in by.items()}
     jsave(Path(root) / "bench.json", {"rows": rows, "coverage": cov, "note": "Coverage is the truth: types with no row have NO human-labelled data."})
+    return rows
+
+
+def dataset(golden, root="clipper-bench", thr=0.3):
+    """Candidate-level training rows for scripts/fit_weights.py: one row per candidate {profile, features: {signal: rank 0-1}, label: 1 if it overlaps a
+    reference moment (IoU >= thr)}. Run with CLIPPER_EXCLUDE_SIGNALS=clips when the references came from viewer clips (the signal would predict its own label)."""
+    g, rows = jload(golden), []
+    for e in g["entries"]:
+        j = J.create(e["video"], root, clips=10, mode="disabled", profile=e.get("profile", "auto"), transcript=e.get("transcript"), chat=e.get("chat"), speakers="off")
+        J.run(j, "candidates", log=lambda *_: None)
+        cd = jload(j.p("candidates.json"))
+        for c in cd["candidates"]:
+            lab = int(any(_iou((c["final_start"], c["final_end"]), (r["start"], r["end"])) >= thr for r in e["refs"]))
+            rows.append({"profile": cd.get("profile", "auto"), "features": c.get("signals") or {}, "label": lab, "video": e["video"]})
     return rows

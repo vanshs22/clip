@@ -329,3 +329,59 @@ def test_tighten_removes_the_middle_of_long_pauses_only():
     assert all(f(a) <= f(b) for a, b in zip([1.0, 2.0, 3.0, 5.0, 6.0], [2.0, 3.0, 5.0, 6.0, 6.5]))  # monotone
     assert X.kept_expr(rem, 0.5, 6.5).count("between") == 2
     assert X.tighten_plan(ws[:2] + ws[3:], 0.5, 6.5) == X.tighten_plan(ws[:2] + ws[3:], 0.5, 6.5) and X.tighten_plan(ws[:2], 0.5, 3.0) == []
+
+
+def test_low_confidence_edge_word_is_reported_to_the_judge_and_the_critic():
+    from clipper import judge as JG
+    ws = words(["Setup is right here.", "And the payoff arrives now."])
+    ws[-1]["p"], ws[0]["p"] = 0.2, 0.9
+    c = {**B.refine(ws, 0, len(ws) - 1, min_s=0), "kind": "speech", "score": .5, "peak": 3, "hook": .3}
+    item = JG.packet(ws, [c], 1)["candidates"][0]
+    assert item["edge_word_confidence"] == [0.9, 0.2]
+
+
+# ------------------------------------------------------------ benchmark machinery: edge metrics, weight fitting, weight override
+def test_bench_edge_metrics_flag_a_cut_word_and_an_unfinished_ending(tmp_path):
+    import numpy as np, subprocess
+    from clipper import bench
+    from clipper.util import ffmpeg
+    x = _burst(total=6.0, a=1.0, b=4.0)
+    raw = tmp_path / "a.f32"
+    raw.write_bytes(x.tobytes())
+    wav = tmp_path / "a.wav"
+    subprocess.run([ffmpeg(), "-y", "-v", "error", "-f", "f32le", "-ar", "16000", "-ac", "1", "-i", str(raw), str(wav)], check=True)
+    ws = [{"w": "so", "s": 1.0, "e": 1.5, "p": 1}, {"w": "done.", "s": 3.0, "e": 4.0, "p": 1}, {"w": "and", "s": 4.2, "e": 4.4, "p": 1}]
+    good = {"final_words": [0, 1], "final_start": 0.9, "final_end": 4.1}    # starts and ends in silence, ends on a full stop
+    bad = {"final_words": [0, 2], "final_start": 1.5, "final_end": 3.5}     # both cuts inside the speech burst, last word "and"
+    assert bench.edge_metrics(str(wav), [good], ws) == {"word_cut_rate": 0.0, "ending_complete_rate": 1.0, "tail_seconds": 0.1}
+    m = bench.edge_metrics(str(wav), [bad], ws)
+    assert m["word_cut_rate"] == 1.0 and m["ending_complete_rate"] == 0.0
+
+
+def test_fit_weights_finds_the_predictive_signal_and_skips_thin_data():
+    import importlib.util, pathlib
+    spec = importlib.util.spec_from_file_location("fw", pathlib.Path(__file__).parents[1] / "scripts" / "fit_weights.py")
+    fw = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fw)
+    import random
+    rnd = random.Random(0)
+    rows = []
+    for _ in range(150):
+        lab = rnd.random() < 0.4
+        rows.append({"features": {"chat": (0.7 if lab else 0.3) + rnd.uniform(-.2, .2), "audio": rnd.random(), "visual": rnd.random()}, "label": int(lab)})
+    w, acc = fw.fit(rows)
+    assert w["chat"] > 0.6 and abs(sum(w.values()) - 1) < 0.02 and acc > 0.75
+    assert fw.fit(rows[:10]) is None and fw.fit([{**r, "label": 1} for r in rows]) is None
+
+
+def test_weights_override_changes_only_known_profiles_and_signals(tmp_path):
+    import json
+    f = tmp_path / "w.json"
+    f.write_text(json.dumps({"gaming": {"chat": 0.5, "nonsense": 1, "layout": "x"}, "nope": {"chat": 1}, "irl": {"audio": "bad"}}))
+    old = {k: dict(v) for k, v in score.PROFILES.items()}
+    try:
+        score._load_weights(str(f))
+        assert score.PROFILES["gaming"]["chat"] == 0.5 and "nonsense" not in score.PROFILES["gaming"] and score.PROFILES["gaming"]["layout"] == "fit"
+        assert score.PROFILES["irl"] == old["irl"] and "nope" not in score.PROFILES
+    finally:
+        score.PROFILES.update(old)

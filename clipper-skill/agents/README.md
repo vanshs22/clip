@@ -18,7 +18,7 @@ Agents are plain files: Claude Code loads them as subagents (`agents/*.md`); in 
 | improver | fixer | one smallest fix per finding | finding gone, none new |
 | benchmarker | referee | `golden/`, `clipper bench`, critic calibration | no regression |
 
-## Scorecard (what every agent writes: `JOB/scorecards/<agent>.json`, or `clipper score JOB` collects them)
+## Scorecard (what every agent writes: `JOB/scorecards/<agent>.json`, and `clipper score JOB` computes the composite from the plan, the QC report and the critic reports into `scorecards/clip_NN.json`)
 ```json
 {"agent": "boundary-surgeon", "clip": 3, "score": 92, "gate": "pass|fail|not_assessed",
  "metrics": {"edge_speech_start": false, "edge_speech_end": false, "ending_complete": true},

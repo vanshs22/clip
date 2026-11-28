@@ -75,6 +75,7 @@ def packet(words, cands, n, job=None, chat=None, profile=None):
         if c.get("kind") != "event" and words:
             a, b = c["final_words"]
             lo, hi = max(0, a - PAD_WORDS), min(len(words) - 1, b + PAD_WORDS)
+            item["edge_word_confidence"] = [words[a].get("p"), words[b].get("p")]  # < 0.4 at a cut: the recogniser guessed; check that edge before scoring start_ok/end_ok
             item["window"] = [lo, hi]
             item["clip_words"] = [a, b]
             item["text"] = " ".join(f"[{i}]{words[i]['w']}" for i in range(lo, hi + 1))

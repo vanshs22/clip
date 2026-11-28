@@ -38,8 +38,9 @@ Default is automatic (`fill` follows the subject, `fit` for wide scenes). For an
 `clipper continue JOB --export out/` re-selects with your scores, renders, QC, runs the editor-critic polish and exports. Then:
 1. Read the JSON: `clips_passing/clips_total`, per-clip `verdict`, `judging` (how many you judged), `features_skipped`.
 2. **Look at the clips if you can view images**: `clipper critique JOB --packet`, open every sheet, `clipper critique JOB --submit findings.json` (see `skills/editor-critic/SKILL.md`). If you cannot: `clipper critique JOB --unavailable "<why>"`. Never write "looks good" unseen.
-3. Structured edits (only that clip re-renders): `clipper edit JOB 3 --start-shift -2 | --end-shift 1.5 | --captions karaoke | --zoom-at 12.5 | --layout fit | --drop`, then `clipper continue JOB`.
-4. Tell the user where the files are and what was NOT done: skipped features, unviewed frames, warnings (`low_res_source`, `frozen_picture`), chat that could not be read.
+3. `clipper score JOB` gives each clip one composite (retention, cut/ending, captions/framing, audio, moment) from what was actually measured or viewed; groups nobody assessed are listed, never counted. `clipper export JOB --min-score 80` exports only clips at or above it with no blockers.
+4. Structured edits (only that clip re-renders): `clipper edit JOB 3 --start-shift -2 | --end-shift 1.5 | --captions karaoke | --zoom-at 12.5 | --layout fit | --drop`, then `clipper continue JOB`.
+5. Tell the user where the files are and what was NOT done: skipped features, unviewed frames, warnings (`low_res_source`, `frozen_picture`), chat that could not be read.
 
 ## 5b. The user edits by chat
 The user can ask for changes in plain words at any time. Map the request to ONE `clipper edit JOB N ...` (only clip N re-renders), run `clipper continue JOB`, look at the first and last second of the new file, and say what changed. Bounds the user changed are locked: re-judging does not undo them.
@@ -53,6 +54,8 @@ The user can ask for changes in plain words at any time. Map the request to ONE 
 | "captions hide the face" / "move captions" | `--caption-y 200` (up) or `-150` (down) |
 | "fix the word / name" / "highlight X" / "add an emoji" | `clipper captions JOB N --set edits.json` |
 | "add a headline" / "progress bar" / "zoom on the punchline" | `--hook "TEXT"` / `--progress` / `--zoom-at 12.5` |
+| "add sound effects" / "remove the sound effects" | `--sfx on` / `--sfx off` (a synthesised pop at the headline, a whoosh before each punch-in) |
+| "too many pauses" / "tighten it up" / "cut the dead air" | `--tighten on` (jump-cuts pauses over 0.8 s inside the clip; look at the result, then `--tighten off` to undo) |
 | "drop this clip" | `--drop` |
 Layouts still need the user's yes (section 4). Never apply a change the user did not ask for; if a request is ambiguous (which clip? how much?), ask one short question.
 

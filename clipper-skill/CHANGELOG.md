@@ -17,8 +17,15 @@
 - Captions measured in the real font (overflow check can now fail), karaoke sweep covers pauses, hook text wraps/shrinks instead of truncating, `story_filler` ffmpeg crash fixed, `low_res_source` only above a 2.2x stretch.
 ### Team
 - `agents/`: 12 role files and the scorecard/loop spec; `kaggle/`: notebook + README (written, not run on Kaggle).
+### Round 2
+- `clipper score JOB` + `scorecards/`; `export --min-score N` (off by default). `AsyncTranscriber`: live speech runs on a worker so a slow CPU model cannot stall chat bins or clip extraction; a preliminary clip is cut again when a later event grows its window.
+- **Viewer-made Twitch clips as a signal** (`chat.twitch_clips`, `signals.clips_series`, `clips` weight in every profile, `doctor --chat` probe). Built from canned fixtures: the endpoint was NOT reached from the build sandbox. Kick has no equivalent: its clip schema could not be checked, so none was guessed.
+- Opt-in `--sfx on` (pop at the headline, whoosh before punch-ins, synthesised with ffmpeg) and `--tighten on` (jump-cuts pauses over 0.8 s inside a clip; renders from a tightened intermediate with remapped words/zooms/cuts).
+- Benchmark machinery: `bench.edge_metrics` (`word_cut_rate`, `ending_complete_rate`, `tail_seconds`), `bench.dataset`, `scripts/fit_weights.py`, `CLIPPER_WEIGHTS`, `CLIPPER_EXCLUDE_SIGNALS`, `golden/streams/` (label schema, fetch script, viewer-clip label generator). No stream data and no fitted weights exist yet.
+- `low_confidence_edge` (word probability < 0.4 at a cut) reaches the judge packet and the cut critic.
 ### Not done / not verified
-- No stream benchmark yet (needs rights-cleared footage and labels); weights are still hand-set. Edge snapping is tested on synthetic audio, not yet on real speech. Live transcription thread, forced alignment, pitch-based excitement, Twitch/Kick viewer-clip signals, SFX and jump-cut removal are not built.
+- No stream benchmark numbers (needs VODs you may analyse). The edge snap is tested on synthetic audio only: the build sandbox could not reach a public-domain speech sample or install a Whisper model. Forced alignment was deliberately not built (the waveform snap already checks every cut).
+- Not built: Twitch bits/sub/raid events, live candidates on the VOD score scale, per-channel profiles, loop endings, pitch-based excitement. Live endpoints, MediaMTX live runs, GPU encoders, Kaggle and Windows/macOS were not exercised.
 
 ## Unreleased
 ### Changed (breaking)

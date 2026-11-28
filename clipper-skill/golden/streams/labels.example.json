@@ -1,0 +1,4 @@
+{"entries": [
+  {"video": "media/example_vod.mp4", "type": "gaming", "profile": "gaming", "chat": "media/example_vod.chat.jsonl",
+   "refs": [{"start": 1250.0, "end": 1281.0}, {"start": 3010.5, "end": 3042.0}]}
+]}

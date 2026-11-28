@@ -14,6 +14,21 @@ PROFILES = {  # "heat" = YouTube most-replayed heatmap. Weights are configurable
     "sports":    {"speech": .15, "visual": .20, "audio": .25, "chat": .15, "events": .10, "ocr": .15, "heat": .05, "clips": 0.15, "layout": "fit"},
     "auto":      {"speech": .25, "visual": .15, "audio": .15, "chat": .20, "events": .15, "ocr": .10, "heat": .05, "clips": 0.15, "layout": "fill"},
 }
+def _load_weights(path=None):
+    """CLIPPER_WEIGHTS=weights.json ({profile: {signal: w}}, written by scripts/fit_weights.py) overrides the hand-set weights profile by profile.
+    Unknown profiles/signals and non-numbers are ignored; the hand-set numbers stay the fallback."""
+    import json, os
+    path = path or os.environ.get("CLIPPER_WEIGHTS")
+    try:
+        w = json.load(open(path)) if path else {}
+    except (OSError, ValueError):
+        return
+    for prof, ws in (w.items() if isinstance(w, dict) else ()):
+        if prof in PROFILES and isinstance(ws, dict):
+            PROFILES[prof].update({k: float(v) for k, v in ws.items() if k in PROFILES[prof] and k != "layout" and isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0})
+
+
+_load_weights()
 # Tighter 'dense' core windows: +2/3 stories on the synthetic set (exact boundaries) but MIXED on 4 real scenes (panel2 and bk recall fell, ch rose).
 # Off by default until it is measured on more human-labelled real video; enable with CLIPPER_DENSE_CORE=1.
 DENSE_CORE = __import__('os').environ.get('CLIPPER_DENSE_CORE', '').lower() in ('1', 'true', 'yes')

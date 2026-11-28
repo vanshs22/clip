@@ -55,3 +55,9 @@ Synthetic set (`golden/synthetic.py`, exact ground truth): the pipeline finds 2 
 | 2-hour local source | whole pipeline 26 s, peak 552 MB | 178 MB synthetic file, supplied transcript |
 | Full test suite | 181 passed, 1 skipped (342 s) + 4 live-stream tests (209 s) | `scripts/run_tests.sh [--live]` |
 Not measured: a real GPU encoder; a real multi-hour VOD download and render; speaker_pip on real two-person footage.
+
+
+## Upgrade pass (cut quality, finder, look): what was run
+- `tests/test_regress_cuts.py`: 34 tests, pure logic + synthetic audio; 4 of the first 10 were run against the ORIGINAL code and failed there (float laughter tail, multi-word hype phrases, `peak_t`, 182 s live window).
+- Integration (real ffmpeg, synthetic media): `--sfx` changes the first second of audio and keeps duration; `--tighten` removes ~2.2 s of a 2.5 s pause and renders 1080x1920 with captions on the new clock; every layout incl. `story_filler` renders (it crashed on ffmpeg 6.1 before).
+- Not run: any real speech/stream footage, Twitch/Kick endpoints, MediaMTX, GPU, Kaggle. Numbers for recall on streams do not exist; do not read the tests as accuracy.
