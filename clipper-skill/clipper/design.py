@@ -57,7 +57,7 @@ def cold_open_range(clip, words, peak=None, cuts=(), motion=None):
             _, i = max(cand)
             ta = t0m + i * step
             nw = [w for w in cw if ta - 0.05 <= w["s"] and w["e"] <= ta + COLD_MAX]
-            if nw and ta + COLD_AFTER <= e and nw[-1]["e"] - nw[0]["s"] >= COLD_MIN and ta >= s + COLD_AFTER:
+            if nw and nw[-1]["e"] <= e - 1.0 and nw[-1]["e"] - nw[0]["s"] >= COLD_MIN and ta >= s + COLD_AFTER:
                 best = (nw[0]["s"], nw[-1]["e"])
     if best and cuts:  # words come a little before the picture that explains them: start the teaser at the scene change that follows (within 6 s) so the viewer SEES it
         nxt = [c for c in cuts if best[0] <= c <= best[0] + 6.0 and c + COLD_MIN <= e - 1.0]
@@ -67,7 +67,7 @@ def cold_open_range(clip, words, peak=None, cuts=(), motion=None):
             t0 = nw[0]["s"] if nw and nw[0]["s"] - t0 < 0.8 else t0
             best = (t0, max(nw[-1]["e"] if nw else t0 + COLD_MIN, t0 + COLD_MIN))
     if best and best_sc >= 2.0:
-        return {"a": round(best[0], 3), "b": round(best[1] + 0.05, 3)}
+        return {"a": round(best[0], 3), "b": round(min(best[1] + 0.05, best[0] + COLD_MAX), 3)}
     lo = next((w for w in cw if w["e"] >= peak - 0.6), None)
     hi = [w for w in cw if w["s"] <= peak + 1.6 and (lo is None or w["s"] >= lo["s"])]
     if lo is None or not hi:
