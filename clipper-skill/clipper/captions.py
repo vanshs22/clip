@@ -329,7 +329,7 @@ def card_lines(text, height):
     return lines, 40
 
 
-def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=None, speaker_at=None, hook=None, progress=None, cap=None, card=None, safe=None, hook_y=None, hook_dur=3.0, seam_y=None, cues=None):
+def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=None, speaker_at=None, hook=None, progress=None, cap=None, card=None, safe=None, hook_y=None, hook_dur=3.0, seam_y=None, cues=None, hook_style=None):
     """words: only the clip's words (absolute times; "i" = transcript index if known). start: clip start in source time. speaker_at(t) -> speaker index or None.
     hook: headline text shown in a box at the top for the first 3 s. progress: clip duration in s -> a thin bar along the bottom that fills over the clip.
     cap: the clip's caption dict (emphasis/emoji flags and the model's edits)."""
@@ -409,6 +409,19 @@ def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=Non
         top = max(70, (y1 - len(cl) * int(csz * 1.3)) // 2)
         lines.append(f"Dialogue: 0,{_t(0)},{_t(dur_c)},Card,,0,0,0,,{{\\an7\\pos(0,0)\\1c&H00FFFFFF&\\bord0\\shad0\\p1}}{_rrect(40, 60, W - 40, y1 - 40, 36)}")
         lines.append(f"Dialogue: 1,{_t(0)},{_t(dur_c)},Card,,0,0,{top},,{{\\fs{csz}}}" + "\\N".join(cl))
+    if hook and hook_style == "card":  # white rounded card, bold black text, no emoji (the font has no emoji glyphs), at most 9 words; sits where the headline would
+        txt = re.sub(r"[^\w\s\u0900-\u097F'.,!?%$&:-]", "", _clean(str(hook))).strip()  # drop emoji and symbols
+        txt = " ".join(txt.split()[:9])
+        fam = "Noto Sans Devanagari" if re.search(r"[\u0900-\u097F]", txt) else "Poppins ExtraBold"
+        pd = {"font": fam, "upper": False, "spacing": 0}
+        size, wrapped = 64, textwrap.wrap(txt, 22, break_long_words=False)[:3]
+        tw = max(text_width(l, pd, size) for l in wrapped) if wrapped else 400
+        pad, lh = 34, int(size * 1.25)
+        bw, bh = min(W - 120, int(tw) + 2 * pad), len(wrapped) * lh + 2 * pad - 10
+        x0, y0 = (W - bw) // 2, int(hook_y or 260)
+        lines.append(f"Dialogue: 2,{_t(0)},{_t(hook_dur)},Card,,0,0,0,,{{\\an7\\pos(0,0)\\1c&H00FFFFFF&\\bord0\\shad0\\fad(120,200)\\p1}}{_rrect(x0, y0, x0 + bw, y0 + bh, 30)}")
+        lines.append(f"Dialogue: 3,{_t(0)},{_t(hook_dur)},Card,,0,0,0,,{{\\an8\\pos({W // 2},{y0 + pad - 4})\\1c&H00141414&\\bord0\\shad0\\fs{size}\\fn{fam}\\b1\\fad(120,200)}}" + "\\N".join(wrapped))
+        hook = None
     if hook:
         hl, hs = hook_lines(hook)
         fn = "\\b1\\fnNoto Sans Devanagari" if re.search(r"[\u0900-\u097F]", str(hook)) else ""  # Anton has no Devanagari: its fallback mis-orders the vowel signs

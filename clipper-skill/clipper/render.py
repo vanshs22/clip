@@ -340,6 +340,10 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
     opts = opts or {}
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    if clip.get("nocaps"):  # spans where the GAME talks (it subtitles itself): flag those words so no caption is drawn, but jump-cut/time maps still see them
+        sp = [(k["a"], k["b"]) for k in clip["nocaps"]]
+        words = [{**w, "nocap": True} if any(a <= w["s"] < b for a, b in sp) else w for w in words]
+        clip = {**clip, "nocaps": None, "nocaps_key": digest(sp)}
     if (clip.get("tighten") or clip.get("skips")) and probe(src)["audio"]:  # opt-in jump cuts: render from an intermediate without the long pauses, times remapped
         t = _tightened(src, clip, out_dir, words, cuts)
         if t:
@@ -358,7 +362,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
         sty = "none"
     sfile = opts.get("style_file")
     spec = {k: clip.get(k) for k in ("final_start", "final_end", "layout", "zoom", "zooms", "focus_x", "id", "broll", "music", "audio", "upscale", "interpolate",
-                                     "regions", "pct", "swap", "filler", "headline", "headline_full", "cold_open", "cold_flip", "skips", "av_lag", "progress", "card", "sfx", "tight_key")}
+                                     "regions", "pct", "swap", "filler", "headline", "headline_full", "cold_open", "cold_flip", "skips", "av_lag", "hook_style", "nocaps_key", "progress", "card", "sfx", "tight_key")}
     spec.update(style=sty, cap=cap, emoji_v=1, render_rev=RENDER_REV, style_file=sha256_file(sfile) if sfile and Path(sfile).is_file() else None, draft=draft,
                 src=opts.get("src_fp"), logo=opts.get("logo"), fade=opts.get("fade"), platform=opts.get("platform"), cap_v=2, quality=opts.get("quality"), intro=opts.get("intro"), outro=opts.get("outro"),
                 reliable_spk=bool((spk or {}).get("reliable")))
@@ -383,7 +387,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
             lay = {"regions": clip.get("regions"), "pct": clip.get("pct"), "swap": clip.get("swap")}
             if layout in layouts.CARD:
                 card = (text, int(layouts.band(layout, clip.get("pct")) * H), dur)
-    cw = [dict(w, i=i) for i, w in enumerate(words) if s - 0.01 <= w["s"] < e - 0.05]  # by START: a word that begins after the cut is not in the clip
+    cw = [dict(w, i=i) for i, w in enumerate(words) if s - 0.01 <= w["s"] < e - 0.05 and not w.get("nocap")]  # by START: a word that begins after the cut is not in the clip
     try:  # the caption words on THIS render's clock (after jump cuts, skips and cold open): what `clipper verify` compares with the audio of the finished file
         (out_dir / f"clip_{clip['id']:02d}.words.json").write_text(json.dumps([{"w": w["w"], "s": round(w["s"] - s, 3), "e": round(w["e"] - s, 3)} for w in cw if sty != "none"], ensure_ascii=False))
     except OSError:
@@ -393,7 +397,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
     if (sty != "none" and cw) or hook or clip.get("progress") or card:
         cw = cw if sty != "none" else []
         st = captions.style(sty if sty != "none" else "bold_pop", sfile)
-        txt = captions.build(cw, s, st, cap.get("scale", 1.0), y_offset=int(cap.get("y", 0)), safe=(platforms.get(opts.get("platform"))["safe"]), speaker_at=_speaker_lookup(spk), hook=hook, hook_dur=(dur if clip.get("headline_full") else 3.0), cues=clip.get("cues"), seam_y=(int(layouts.band(layout, clip.get("pct")) * H) if layout in ("split", "basecam", "half", "game_ui", "mosaic", "duo_split") else int(H * 0.62)), hook_y=(540 if layout in ("small_facecam", "circle_facecam", "dual_facecam") else None), progress=dur if clip.get("progress") else None, cap=cap, card=card)
+        txt = captions.build(cw, s, st, cap.get("scale", 1.0), y_offset=int(cap.get("y", 0)), safe=(platforms.get(opts.get("platform"))["safe"]), speaker_at=_speaker_lookup(spk), hook=hook, hook_dur=(dur if clip.get("headline_full") else 3.0), hook_style=clip.get("hook_style"), cues=clip.get("cues"), seam_y=(int(layouts.band(layout, clip.get("pct")) * H) if layout in ("split", "basecam", "half", "game_ui", "mosaic", "duo_split") else int(H * 0.62)), hook_y=(540 if layout in ("small_facecam", "circle_facecam", "dual_facecam") else None), progress=dur if clip.get("progress") else None, cap=cap, card=card)
         if sty != "none":
             emo = [dict(x, y=captions.emoji_y(st, cap.get("scale", 1.0))) for x in captions.emoji_events(cw, s, st, cap, dur)]
         (out_dir / f"clip_{clip['id']:02d}.ass").write_text(txt, encoding="utf-8")

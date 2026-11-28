@@ -169,7 +169,7 @@ def run(j, stop_after="qc", log=print):
 
 EDIT_KEYS = {"captions_trust", "music_entry", "design", "tighten", "sfx", "caption_y", "start_sentences", "end_sentences", "complete", "start_shift", "end_shift", "captions", "caption_scale", "zoom", "layout", "focus_x", "drop", "broll_dir", "no_broll", "music",
              "music_db", "audio", "upscale", "interpolate", "zooms_clear", "zoom_add", "logo", "fade", "regions", "pct", "swap", "filler", "hook", "progress",
-             "caption_edits", "caption_emoji", "caption_emphasis", "layout_proposal", "headline_full", "cold_open", "skip", "av_lag", "layout_approve", "layout_reject", "card"}
+             "caption_edits", "caption_emoji", "caption_emphasis", "layout_proposal", "headline_full", "cold_open", "skip", "av_lag", "hook_style", "nocaps", "layout_approve", "layout_reject", "card"}
 
 
 def _music_from(m):
@@ -469,6 +469,19 @@ def edit_clip(j, cid, ops):
             c["cold_open"] = r
         else:
             c.pop("cold_open", None)
+    if "nocaps" in ops:  # "A-B" clip seconds where the game (not the streamer) is talking: no captions there; "off" restores
+        if ops["nocaps"] in ("off", "none", ""):
+            c.pop("nocaps", None)
+        else:
+            try:
+                a_rel, b_rel = (float(x) for x in str(ops["nocaps"]).split("-", 1))
+            except ValueError:
+                raise SystemExit("nocaps: give seconds from the clip start as A-B, e.g. --nocaps 12-18 (or off)")
+            if b_rel - a_rel < 0.3:
+                raise SystemExit("nocaps: that range is under 0.3 s")
+            c["nocaps"] = (c.get("nocaps") or []) + [{"a": round(c["final_start"] + a_rel, 3), "b": round(c["final_start"] + b_rel, 3)}]
+    if "hook_style" in ops:  # "card" = white rounded card with black text; "box" (default) = the red headline box
+        c["hook_style"] = None if ops["hook_style"] in ("box", "", None) else ops["hook_style"]
     if "av_lag" in ops:  # measured picture/sound skew in seconds (clipper verify); 0 clears it
         c["av_lag"] = float(ops["av_lag"]) or None
     if "headline_full" in ops:  # keep the headline box on screen for the whole clip (working Shorts do), not only the first 3 s
@@ -677,7 +690,7 @@ def auto_zoom(c, layout):
     return [{"t": round(t, 2), "dur": 2.0, "amt": 1.12}] if ok else []
 
 
-CARRY = ("captions_trust", "caption", "layout", "regions", "pct", "swap", "filler", "layout_proposal", "headline", "headline_full", "cold_open", "skips", "av_lag", "card", "progress", "zoom", "focus_x", "dropped", "broll", "music", "audio", "interpolate", "logo", "fade")
+CARRY = ("captions_trust", "caption", "layout", "regions", "pct", "swap", "filler", "layout_proposal", "headline", "headline_full", "cold_open", "skips", "av_lag", "hook_style", "nocaps", "card", "progress", "zoom", "focus_x", "dropped", "broll", "music", "audio", "interpolate", "logo", "fade")
 
 
 def _select(j, o):

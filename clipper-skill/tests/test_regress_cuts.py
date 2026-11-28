@@ -1,5 +1,6 @@
 """Regression tests for cut quality and moment finding (plan phase 0/1). Pure logic: no ffmpeg, no models, no network.
 Each test pins one bug found by reading the code; they failed before the fix."""
+import json
 import numpy as np
 import pytest
 from clipper import boundaries as B, edges, live, score, signals as S
@@ -1146,3 +1147,28 @@ def test_streamer_profile_roundtrip_and_word_fixes(tmp_path, monkeypatch):
     ws = [{"w": "lucia,", "s": 0, "e": 1}, {"w": "went", "s": 1, "e": 2}]
     out = streamers.apply_fixes(ws, p["fixes"])
     assert out[0]["w"] == "Lucia," and out[1]["w"] == "went" and out[0]["s"] == 0
+
+
+def test_hook_card_is_white_rounded_black_text_without_emoji_and_at_most_nine_words():
+    from clipper import captions as C
+    ass = C.build([], 0.0, C.style("kinetic", None), hook="He stole a G63 🚗🔥 and the police never saw him at all today ok", hook_style="card", hook_y=300)
+    d = [l for l in ass.splitlines() if l.startswith("Dialogue") and ",Card," in l]
+    assert len(d) == 2 and "\\p1" in d[0] and "&H00FFFFFF&" in d[0]           # the rounded white box
+    assert "&H00141414&" in d[1] and "🚗" not in d[1] and "🔥" not in d[1]      # black text, emoji stripped
+    shown = d[1].split("}", 2)[-1].replace("\\N", " ").split()
+    assert len(shown) <= 9
+
+
+def test_nocaps_span_keeps_the_words_for_timing_but_draws_no_caption(tmp_path):
+    from clipper import render as R
+    from tests.synth import make_video
+    v = tmp_path / "v.mp4"
+    make_video(v, dur=10, size="320x568", a_windows=[(0, 10)])
+    ws = words(["one two three four five six seven eight nine ten eleven twelve."])
+    info = __import__("clipper.util", fromlist=["probe"]).probe(str(v))
+    clip = {"id": 1, "final_start": 0.0, "final_end": 8.0, "caption": {"style": "kinetic"}, "nocaps": [{"a": 1.5, "b": 3.2}], "zooms": []}
+    q = {"preset": "ultrafast", "crf": 30}
+    R.render_clip(str(v), clip, tmp_path, ws, info, draft=True, opts={"quality": q, "src_fp": "x"})
+    shown = json.loads((tmp_path / "clip_01.words.json").read_text())
+    hidden = [w["w"] for w in ws if 1.5 <= w["s"] < 3.2]
+    assert hidden and not any(w["w"] in hidden for w in shown) and len(shown) == len(ws) - len(hidden)
