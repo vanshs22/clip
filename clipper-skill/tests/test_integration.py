@@ -541,3 +541,33 @@ def test_flat_slates_like_ad_breaks_are_not_moments_and_cannot_be_exported(tmp_p
     J.run(j, "candidates", log=lambda *_: None)
     cd = util.jload(j.p("candidates.json"))
     assert all(S.flat_share(util.jload(j.p("signals.json"))["detail"], c["final_start"], c["final_end"]) < S.FLAT_SHARE for c in cd["candidates"])
+
+
+# --------------------------------------------------------------------------- round 2: opt-in sound effects ------------------------------------------
+def test_sfx_adds_a_pop_at_the_headline_and_keeps_duration_and_loudness(spoken, tmp_path, ff):
+    import numpy as np
+    from clipper import edges
+    d, v, ws = spoken
+    base = {"id": 1, "final_start": 2.0, "final_end": 6.0, "caption": {"style": "none", "scale": 1.0}, "layout": "fit", "focus_auto": [[[0, .5]]], "split_auto": None,
+            "headline": "why this works", "zooms": [{"t": 2.0, "dur": 1.0, "amt": 1.1}]}
+    o = {"quality": {"preset": "ultrafast", "crf": 30}, "src_fp": "x"}
+    plain = R.render_clip(v, {**base}, tmp_path / "a", ws, probe(v), opts=o)
+    sfx = R.render_clip(v, {**base, "sfx": True}, tmp_path / "b", ws, probe(v), opts=o)
+    assert abs(probe(sfx)["duration"] - probe(plain)["duration"]) < 0.1
+    a, b = edges.pcm(plain, 0, 1.0), edges.pcm(sfx, 0, 1.0)
+    assert float(np.abs(a - b).max()) > 0.02, "the pop at 0.08 s must change the first second of audio"
+    assert not R.qc(sfx, {**base, "sfx": True})[0]
+    assert (tmp_path / "b" / "_sfx_pop.wav").exists() and (tmp_path / "b" / "_sfx_whoosh.wav").exists()
+
+
+def test_tighten_cuts_long_pauses_and_captions_follow_the_new_clock(spoken, tmp_path, ff):
+    d, v, ws0 = spoken
+    ws = [{"w": "first", "s": 2.2, "e": 2.6, "p": 1}, {"w": "second", "s": 2.7, "e": 3.1, "p": 1}, {"w": "later", "s": 5.6, "e": 6.0, "p": 1}, {"w": "words", "s": 6.1, "e": 6.5, "p": 1}]
+    base = {"id": 1, "final_start": 2.0, "final_end": 7.0, "caption": {"style": "bold_pop", "scale": 1.0}, "layout": "fit", "focus_auto": [[[0, .5]]], "split_auto": None}
+    o = {"quality": {"preset": "ultrafast", "crf": 30}, "src_fp": "x"}
+    plain = R.render_clip(v, {**base}, tmp_path / "a", ws, probe(v), opts=o)
+    tight = R.render_clip(v, {**base, "tighten": True}, tmp_path / "b", ws, probe(v), opts=o)
+    gone = probe(plain)["duration"] - probe(tight)["duration"]
+    assert 1.5 < gone < 2.6, gone                                   # the 2.5 s pause lost all but 0.25 s of itself
+    assert (probe(tight)["width"], probe(tight)["height"]) == (1080, 1920)
+    assert not R.qc(tight, {**base, "tighten": True})[0]

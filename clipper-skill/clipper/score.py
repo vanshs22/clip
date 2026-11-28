@@ -6,13 +6,13 @@ from .util import percentile_rank
 
 # speech, visual, audio, chat, events (PANNs), ocr; hook is added after boundaries. Renormalised over the signals that exist.
 PROFILES = {  # "heat" = YouTube most-replayed heatmap. Weights are configurable starting points, benchmarked in golden/, NOT proven constants
-    "podcast":   {"speech": .40, "visual": .05, "audio": .15, "chat": .20, "events": .15, "ocr": .00, "heat": .05, "layout": "fill"},
-    "interview": {"speech": .40, "visual": .05, "audio": .20, "chat": .15, "events": .10, "ocr": .00, "heat": .05, "layout": "fill"},
-    "gaming":    {"speech": .15, "visual": .25, "audio": .20, "chat": .20, "events": .10, "ocr": .10, "heat": .05, "layout": "fit"},
-    "irl":       {"speech": .25, "visual": .20, "audio": .15, "chat": .20, "events": .15, "ocr": .05, "heat": .05, "layout": "fill"},
-    "comedy":    {"speech": .30, "visual": .05, "audio": .20, "chat": .15, "events": .30, "ocr": .00, "heat": .05, "layout": "fill"},
-    "sports":    {"speech": .15, "visual": .20, "audio": .25, "chat": .15, "events": .10, "ocr": .15, "heat": .05, "layout": "fit"},
-    "auto":      {"speech": .25, "visual": .15, "audio": .15, "chat": .20, "events": .15, "ocr": .10, "heat": .05, "layout": "fill"},
+    "podcast":   {"speech": .40, "visual": .05, "audio": .15, "chat": .20, "events": .15, "ocr": .00, "heat": .05, "clips": 0.05, "layout": "fill"},
+    "interview": {"speech": .40, "visual": .05, "audio": .20, "chat": .15, "events": .10, "ocr": .00, "heat": .05, "clips": 0.05, "layout": "fill"},
+    "gaming":    {"speech": .15, "visual": .25, "audio": .20, "chat": .20, "events": .10, "ocr": .10, "heat": .05, "clips": 0.15, "layout": "fit"},
+    "irl":       {"speech": .25, "visual": .20, "audio": .15, "chat": .20, "events": .15, "ocr": .05, "heat": .05, "clips": 0.15, "layout": "fill"},
+    "comedy":    {"speech": .30, "visual": .05, "audio": .20, "chat": .15, "events": .30, "ocr": .00, "heat": .05, "clips": .15, "layout": "fill"},
+    "sports":    {"speech": .15, "visual": .20, "audio": .25, "chat": .15, "events": .10, "ocr": .15, "heat": .05, "clips": 0.15, "layout": "fit"},
+    "auto":      {"speech": .25, "visual": .15, "audio": .15, "chat": .20, "events": .15, "ocr": .10, "heat": .05, "clips": 0.15, "layout": "fill"},
 }
 # Tighter 'dense' core windows: +2/3 stories on the synthetic set (exact boundaries) but MIXED on 4 real scenes (panel2 and bk recall fell, ch rose).
 # Off by default until it is measured on more human-labelled real video; enable with CLIPPER_DENSE_CORE=1.

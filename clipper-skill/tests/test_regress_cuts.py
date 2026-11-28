@@ -220,3 +220,112 @@ def test_safe_zone_lifts_low_presets_and_platform_limits():
 def test_low_res_warning_only_when_really_stretched():
     from clipper import render as R_
     assert 1920 / 1080 < R_.LOW_RES_UP < 1920 / 720
+
+
+# ------------------------------------------------------------ scorecard
+def _job_dir(tmp_path, critics, clip_extra=None, qc=None):
+    import json
+    from clipper import job as J
+    d = tmp_path / "job1"
+    (d / "review" / "critics").mkdir(parents=True)
+    (d / "scorecards").mkdir()
+    clip = {"id": 1, "final_score": 0.7, "judge": {"hook": 8, "payoff": 8, "emotion": 8, "value": 8, "shareability": 8}, **(clip_extra or {})}
+    (d / "plan.json").write_text(json.dumps({"clips": [clip]}))
+    (d / "report.json").write_text(json.dumps({"clips": [{"id": 1, **(qc or {"issues": [], "warnings": []})}]}))
+    for name, crit, sc, sev in critics:
+        fl = [{"severity": sev, "code": "x", "problem": "p"}] if sev else []
+        (d / "review" / "critics" / f"{name}.json").write_text(json.dumps({"critic": name, "criterion": crit, "assessment": "automatic", "clips": {"1": {"score": sc, "findings": fl}}}))
+    j = type("J", (), {"p": lambda self, *a: d.joinpath(*a)})()
+    return j
+
+
+def test_scorecard_renormalises_over_assessed_groups_and_lists_the_rest(tmp_path):
+    from clipper import scorecard as SC
+    j = _job_dir(tmp_path, [("cut", "rhythm", 100, None), ("audio", "craft", 80, None)])
+    k = SC.compute(j)[0]
+    assert k["groups"]["cut_ending"] == 100 and k["groups"]["audio"] == 80 and "retention" in k["not_assessed"]
+    assert k["groups"]["moment"] == 80  # judge total of straight 8s
+    assert k["composite"] == round((.25 * 100 + .15 * 80 + .15 * 80) / .55) and k["gate"] == "pass"
+
+
+def test_scorecard_edge_speech_and_blockers_fail_the_gate(tmp_path):
+    from clipper import scorecard as SC
+    j = _job_dir(tmp_path, [("cut", "rhythm", 100, None)], qc={"issues": [], "warnings": ["edge_speech_end"]})
+    k = SC.compute(j)[0]
+    assert k["groups"]["cut_ending"] == 80 and "edge_speech_end" in k["warnings"]
+    j = _job_dir(tmp_path / "b", [("cut", "rhythm", 75, "blocker")])
+    assert SC.compute(j)[0]["gate"] == "fail"
+
+
+# ------------------------------------------------------------ live: transcription never blocks the monitor loop
+def test_async_transcriber_returns_immediately_and_keeps_order():
+    import threading, time
+    gate = threading.Event()
+
+    class Slow:
+        n = 0
+
+        def poll(self, names):
+            gate.wait(5)
+            Slow.n += 1
+            return [{"w": f"w{Slow.n}", "s": float(Slow.n), "e": Slow.n + .5}]
+
+    a = live.AsyncTranscriber(Slow())
+    t0 = time.time()
+    assert a.poll(["seg_000000.ts"]) == [] and a.poll(["seg_000000.ts"]) == []  # second call while busy: no second pass, no wait
+    assert time.time() - t0 < 0.5
+    gate.set()
+    got = []
+    for _ in range(100):
+        got += a.poll(["seg_000001.ts"])
+        if len(got) >= 2:
+            break
+        time.sleep(0.05)
+    assert [w["w"] for w in got][:2] == ["w1", "w2"] and len({w["w"] for w in got}) == len(got)
+
+
+# ------------------------------------------------------------ viewer-made clips as a signal
+def test_twitch_clips_keeps_only_clips_of_this_vod_with_an_offset():
+    from clipper import chat
+    calls = []
+
+    def fake(url, body=None, headers=None, timeout=25):
+        q = __import__("json").loads(body)["query"]
+        calls.append(q)
+        if "video(id" in q:
+            return {"data": {"video": {"owner": {"login": "somestreamer"}}}}
+        return {"data": {"user": {"clips": {"edges": [
+            {"node": {"viewCount": 900, "durationSeconds": 28, "videoOffsetSeconds": 1200, "video": {"id": "555"}}},
+            {"node": {"viewCount": 50, "durationSeconds": 20, "videoOffsetSeconds": 300, "video": {"id": "999"}}},   # another VOD
+            {"node": {"viewCount": 70, "durationSeconds": 20, "videoOffsetSeconds": None, "video": None}}]}}}}   # VOD deleted: no offset
+
+    got = chat.twitch_clips("555", fake)
+    assert got == [{"t": 1200.0, "dur": 28.0, "views": 900}] and 'login:"somestreamer"' in calls[1]
+    assert chat.twitch_clips("555", lambda *a, **k: {"data": {"video": None}}) == []
+
+
+def test_clip_series_peaks_at_the_end_of_the_clip_and_scales_with_views():
+    s = S.clips_series([{"t": 100, "dur": 30, "views": 10000}, {"t": 400, "dur": 30, "views": 3}], 600)
+    assert max(range(len(s)), key=s.__getitem__) in range(112, 124) and s[100 + 18] > 4 * s[400 + 18] > 0 and s[300] == 0
+
+
+def test_a_clipped_moment_outranks_an_equal_one_nobody_clipped():
+    ws = words([f"This is plain sentence number {i} about the game." for i in range(80)], pause=0.3)
+    d = int(ws[-1]["e"]) + 1
+    flat = [60.0 + (i % 3) * 0.1 for i in range(d + 1)]
+    cs = score.candidates(ws, d, {"audio": flat, "speech": S.text_series(ws, d), "clips": S.clips_series([{"t": 150, "dur": 30, "views": 5000}], d)}, "gaming")
+    assert abs(cs[0]["peak"] - 160) <= 25, cs[0]["peak"]
+
+
+# ------------------------------------------------------------ jump-cut tightening: pure time maths
+def test_tighten_removes_the_middle_of_long_pauses_only():
+    from clipper import extras as X
+    ws = [{"w": "a", "s": 1.0, "e": 1.4}, {"w": "b", "s": 1.6, "e": 2.0}, {"w": "c", "s": 5.0, "e": 5.4}, {"w": "d", "s": 5.5, "e": 5.9}]
+    rem = X.tighten_plan(ws, 0.5, 6.5)
+    assert len(rem) == 1 and 2.0 < rem[0][0] < rem[0][1] < 5.0           # only the 3 s pause; the 0.2 s and 0.1 s gaps stay
+    assert abs((5.0 - 2.0) - (rem[0][1] - rem[0][0]) - X.TIGHT_KEEP) < 0.01  # exactly TIGHT_KEEP of the silence is left
+    f = X.time_map(rem, 0.5)
+    assert f(1.0) == 0.5 and abs(f(5.0) - (f(2.0) + X.TIGHT_KEEP)) < 0.02    # words after the pause move earlier by what was removed
+    assert all(f(a) <= f(b) for a, b in zip([1.0, 2.0, 3.0, 5.0, 6.0], [2.0, 3.0, 5.0, 6.0, 6.5]))  # monotone
+    assert X.kept_expr(rem, 0.5, 6.5).count("between") == 2
+    assert X.tighten_plan(ws[:2] + ws[3:], 0.5, 6.5) == X.tighten_plan(ws[:2] + ws[3:], 0.5, 6.5) and X.tighten_plan(ws[:2], 0.5, 3.0) == []

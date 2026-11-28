@@ -299,11 +299,18 @@ def cmd_edit(a):
         focus_x=a.focus_x, drop=a.drop or None, broll_dir=a.broll_dir, no_broll=a.no_broll or None, music=a.music, music_db=a.music_db,
         audio=a.audio, upscale=a.upscale, interpolate=a.interpolate or None, zooms_clear=a.no_zooms or None, logo=a.logo, fade=a.fade or None,
         regions={k: getattr(a, k) for k in LAY.REGIONS if getattr(a, k)} or None, pct=a.layout_pct, swap=a.swap or None, filler=a.filler, card=a.card, hook=a.hook,
-        progress=a.progress or None, end_sentences=a.end_sentences, start_sentences=a.start_sentences, complete=a.complete or None).items() if v is not None}
+        progress=a.progress or None, end_sentences=a.end_sentences, sfx=a.sfx, tighten=a.tighten, start_sentences=a.start_sentences, complete=a.complete or None).items() if v is not None}
     if a.zoom_at is not None:
         ops["zoom_add"] = {"t": a.zoom_at, "dur": a.zoom_for, "amt": a.zoom_amt}
     c = J.edit_clip(j, a.clip, ops)
     print(f"clip {a.clip}: {hms(c['final_start'])}-{hms(c['final_end'])} issues={c.get('issues')}  -> clipper render {j.id}")
+
+
+def cmd_score(a):
+    """Composite score per clip from plan, QC report and critic reports; writes JOB/scorecards/."""
+    from . import scorecard
+    for k in scorecard.compute(get(a)):
+        print(f"clip {k['clip']:>2} {k['gate'].upper():12} composite={k['composite']} groups={k['groups']}" + (f" NOT ASSESSED: {k['not_assessed']}" if k["not_assessed"] else "") + (f"\n        BLOCKERS: {k['blockers']}" if k["blockers"] else ""))
 
 
 def cmd_render(a):
@@ -375,7 +382,7 @@ def cmd_polish(a):
 def cmd_export(a):
     from . import flow
     j = get(a)
-    meta, bad = flow.export(j, a.out or j.p("export"), a.all)
+    meta, bad = flow.export(j, a.out or j.p("export"), a.all, min_score=a.min_score)
     print(f"exported {len(meta)} clips to {a.out or j.p('export')} ({len(bad)} failing clips not exported; use --all to include them)")
 
 
@@ -596,7 +603,7 @@ def main(argv=None):
     s = sp.add_parser("edit")
     s.add_argument("job"), s.add_argument("clip", type=int)
     s.add_argument("--start-shift", type=float), s.add_argument("--end-shift", type=float)
-    s.add_argument("--end-sentences", type=int, help="+N adds N sentences at the end (ending not finished / payoff cut), -N removes N")
+    s.add_argument("--tighten", choices=["on", "off"], help="jump-cut pauses longer than 0.8 s inside the clip (default off; look at the result)"), s.add_argument("--sfx", choices=["on", "off"], help="a synthesised pop at the headline and a whoosh before each punch-in (default off)"), s.add_argument("--end-sentences", type=int, help="+N adds N sentences at the end (ending not finished / payoff cut), -N removes N")
     s.add_argument("--start-sentences", type=int, help="-N pulls N earlier sentences in (needs setup), +N drops N from the front")
     s.add_argument("--complete", action="store_true", help="finish a cut-off thought and any question's answer at the end")
     s.add_argument("--captions", choices=STYLE_CHOICES), s.add_argument("--caption-scale", type=float), s.add_argument("--caption-y", type=int, help="move captions up (+) or down (-) by N px of 1920 (they hide a face / sit under the platform UI)")
@@ -614,11 +621,13 @@ def main(argv=None):
     s.add_argument("--filler", help="looping video for --layout filler (your own footage)"), s.add_argument("--card", help="text on the story-card layouts (default: the judge's hook_text or the title)")
     s.add_argument("--hook", nargs="?", const="auto", help="headline box for the first 3 s; no value = the clip title"), s.add_argument("--progress", action="store_true", help="progress bar along the bottom")
     s.set_defaults(f=cmd_edit)
+    s = sp.add_parser("score", help="composite score per clip (retention, cut/ending, captions/framing, audio, moment); writes scorecards/")
+    s.add_argument("job"), s.set_defaults(f=cmd_score)
     s = sp.add_parser("render")
     s.add_argument("job"), s.add_argument("--draft", action=argparse.BooleanOptionalAction, default=None)
     s.set_defaults(f=cmd_render)
     s = sp.add_parser("export")
-    s.add_argument("job"), s.add_argument("--out"), s.add_argument("--all", action="store_true")
+    s.add_argument("job"), s.add_argument("--out"), s.add_argument("--all", action="store_true"), s.add_argument("--min-score", type=int, help="export only clips whose composite score is at least N and that have no blockers (default: no gate)")
     s.set_defaults(f=cmd_export)
     s = sp.add_parser("monitor", help="low-level: record + detect only (use `watch` for the full automatic workflow)")
     s.add_argument("src"), s.add_argument("--out", default="live-out"), s.add_argument("--channel"), s.add_argument("--chat-file")

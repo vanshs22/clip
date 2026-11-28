@@ -193,16 +193,21 @@ def preview_frame(src, info, t, layout, out, lay=None, filler=None, w=540, h=960
     return str(out) if r.returncode == 0 and out.exists() else None
 
 
-def afilter(has_audio, clean, music_idx, music_db, dur=None):
+def afilter(has_audio, clean, music_idx, music_db, dur=None, sfx=()):
     """Audio graph ending in [a]: optional cleanup, optional ducked music, loudness normalisation to -14 LUFS (resampled to 48 kHz: loudnorm
     otherwise upsamples to 192 kHz), and 15/30 ms edge fades so a cut never clicks."""
     if not has_audio:
         return None
     voice = "highpass=f=80,afftdn=nf=-25," if clean else ""
     edge = f",aresample=48000,afade=t=in:st=0:d=0.015" + (f",afade=t=out:st={max(0.0, dur - 0.03):.3f}:d=0.03" if dur else "")
+    src, pre = "[0:a]", ""
+    if sfx:  # sfx: [(input_index, t_seconds, dB)] mixed into the voice BEFORE loudness normalisation, so the finished clip still lands on -14 LUFS
+        pre = (f"[0:a]{voice}anull[vo];" + "".join(f"[{i}:a]adelay={int(t * 1000)}:all=1,volume={db}dB[x{k}];" for k, (i, t, db) in enumerate(sfx)) +
+               "[vo]" + "".join(f"[x{k}]" for k in range(len(sfx))) + f"amix=inputs={len(sfx) + 1}:duration=first:normalize=0[vm];")
+        src, voice = "[vm]", ""
     if music_idx is None:
-        return f"[0:a]{voice}loudnorm=I=-14:TP=-1.5:LRA=11{edge}[a]"
-    return (f"[0:a]{voice}asplit[v1][v2];[{music_idx}:a]volume={music_db}dB[m];[m][v2]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[d];"
+        return f"{pre}{src}{voice}loudnorm=I=-14:TP=-1.5:LRA=11{edge}[a]"
+    return (f"{pre}{src}{voice}asplit[v1][v2];[{music_idx}:a]volume={music_db}dB[m];[m][v2]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[d];"
             f"[v1][d]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11{edge}[a]")
 
 
@@ -254,18 +259,52 @@ def render_workers():
         return 2 if (encoder() != "libx264" or (os.cpu_count() or 1) >= 16) else 1
 
 
+def _tightened(src, clip, out_dir, words, cuts):
+    """Cut the clip's dead air into an intermediate file (full source resolution, near-lossless, cached) -> (path, clip', words', cuts') for a normal render of
+    it, or None when there is nothing worth removing (under 0.4 s). Clip', words' and cuts' are on the new, shorter clock."""
+    s, e = clip["final_start"], clip["final_end"]
+    rem = extras.tighten_plan(words, s, e)
+    gone = sum(b - a for a, b in rem)
+    if gone < 0.4:
+        return None
+    fn = extras.time_map(rem, s)
+    tmp = Path(out_dir) / f"_tight_{clip['id']:02d}_{digest([src, s, e, rem])}.mkv"
+    if not tmp.exists():
+        for old in Path(out_dir).glob(f"_tight_{clip['id']:02d}_*.mkv"):
+            old.unlink()
+        ex = extras.kept_expr(rem, s, e)
+        r = run([ffmpeg(), "-hide_banner", "-y", "-v", "error", "-ss", f"{s:.3f}", "-t", f"{e - s:.3f}", "-i", os.path.abspath(src), "-filter_complex",
+                 f"[0:v]select='{ex}',setpts=N/FRAME_RATE/TB[v];[0:a]aselect='{ex}',asetpts=N/SR/TB[a]", "-map", "[v]", "-map", "[a]",
+                 "-c:v", "libx264", "-preset", "ultrafast", "-crf", "14", "-c:a", "aac", "-b:a", "256k", str(tmp)], timeout=1800)
+        if r.returncode:
+            tmp.unlink(missing_ok=True)
+            note_skipped("tighten", "ffmpeg could not build the tightened intermediate; rendered without jump cuts")
+            return None
+    new_dur = (e - s) - gone
+    in_clip = [w for w in words if s - 0.01 <= w["s"] < e - 0.05]
+    w2 = [{**w, "s": fn(w["s"]), "e": fn(w["e"])} for w in in_clip]
+    z2 = [{**z, "t": fn(s + z["t"])} for z in clip.get("zooms") or [] if not any(g0 <= s + z["t"] <= g1 for g0, g1 in rem)]
+    c2 = {**clip, "tighten": False, "final_start": 0.0, "final_end": round(new_dur, 3), "zooms": z2, "tight_key": digest(rem), "focus_auto": None, "tightened_s": round(gone, 2)}
+    return str(tmp), c2, w2, [round(fn(c), 3) for c in cuts if s < c < e and not any(g0 <= c <= g1 for g0, g1 in rem)]
+
+
 def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=(), spk=None, opts=None):
     """clip: plan entry. cuts: absolute scene-cut times. opts: job-level render options (default caption style, style file, logo, fade, quality, src_fp).
     Returns the output path. The cache key covers the clip spec, the SOURCE fingerprint and every resolved option."""
     opts = opts or {}
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    if clip.get("tighten") and not draft and probe(src)["audio"]:  # opt-in jump cuts: render from an intermediate without the long pauses, times remapped
+        t = _tightened(src, clip, out_dir, words, cuts)
+        if t:
+            tsrc, clip2, words2, cuts2 = t
+            return render_clip(tsrc, clip2, out_dir, words2, probe(tsrc), draft, force, cuts=cuts2, spk=None, opts=opts)
     cap = clip.get("caption") or {}
     sty = cap.get("style") or opts.get("style") or "auto"  # clip override > job default
     sty = captions.effective_style(sty, opts.get("profile") or "", clip, bool((spk or {}).get("reliable")))  # `auto` -> this clip's preset; the RESULT is what the cache key sees
     sfile = opts.get("style_file")
     spec = {k: clip.get(k) for k in ("final_start", "final_end", "layout", "zoom", "zooms", "focus_x", "id", "broll", "music", "audio", "upscale", "interpolate",
-                                     "regions", "pct", "swap", "filler", "headline", "progress", "card")}
+                                     "regions", "pct", "swap", "filler", "headline", "progress", "card", "sfx", "tight_key")}
     spec.update(style=sty, cap=cap, emoji_v=1, style_file=sha256_file(sfile) if sfile and Path(sfile).is_file() else None, draft=draft,
                 src=opts.get("src_fp"), logo=opts.get("logo"), fade=opts.get("fade"), platform=opts.get("platform"), cap_v=2, quality=opts.get("quality"), intro=opts.get("intro"), outro=opts.get("outro"),
                 reliable_spk=bool((spk or {}).get("reliable")))
@@ -357,7 +396,15 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
         extra += ["-stream_loop", "-1", "-i", mus["file"]]
     vf = vfilter(vinfo, layout, fx, ass, clip.get("zoom"), *((540, 960) if draft else (W, H)),
                  zooms=zooms, sharp=low, split=split, broll=broll, logo=logo, fade=dur if opts.get("fade") else None, lay=lay, emojis=emo, first_emoji=first_emoji, pip=pip)
-    af = afilter(info["audio"], clip.get("audio") == "clean", first_emoji + len(emo) if mus else None, (mus or {}).get("db", -22), dur)
+    sfx = []
+    if clip.get("sfx") and info["audio"] and not draft:  # opt-in, sparing: see extras.sfx_events
+        base = first_emoji + len(emo) + (1 if mus else 0)
+        for t, kind in extras.sfx_events(clip, hook):
+            w = extras.sfx_wav(kind, out_dir)
+            if w and t < dur - 0.3:
+                extra += ["-i", w]
+                sfx.append((base + len(sfx), t, -16 if kind == "whoosh" else -14))
+    af = afilter(info["audio"], clip.get("audio") == "clean", first_emoji + len(emo) if mus else None, (mus or {}).get("db", -22), dur, sfx)
 
     def go(codec):
         cmd = [ffmpeg(), "-hide_banner", "-y", "-ss", f"{ss:.3f}", "-i", inp, *extra, "-t", f"{dur:.3f}",
@@ -409,7 +456,7 @@ def qc(path, clip, draft=False, intro_outro=False, detail=None, platform=None):
     if not info["audio"]:
         issues.append("no_audio")
     want = clip["final_end"] - clip["final_start"]
-    if not intro_outro and abs(info["duration"] - want) > 0.6:
+    if not intro_outro and not clip.get("tighten") and abs(info["duration"] - want) > 0.6:  # tightened clips are shorter than their plan span by design
         issues.append(f"duration_off:{info['duration']:.1f}!={want:.1f}")
     r = run([ffmpeg(), "-hide_banner", "-v", "error", "-i", path, "-f", "null", "-"])
     if r.returncode or r.stderr.strip():

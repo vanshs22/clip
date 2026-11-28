@@ -20,14 +20,22 @@ def polish(j, rounds=C.MAX_ROUNDS, log=print):
     return C.summarize(j)
 
 
-def export(j, out, include_failing=False):
+def export(j, out, include_failing=False, min_score=None):
     rep, plan = jload(j.p("report.json")), jload(j.p("plan.json"))
     if j.opts.get("draft"):
         raise SystemExit("last render was a draft; render without --draft before exporting")
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     meta, skipped_clips = [], []
+    gate = {}
+    if min_score is not None:  # opt-in: composite from scorecard.py (unassessed groups are left out, never counted as passing)
+        from . import scorecard
+        gate = {k["clip"]: k for k in scorecard.compute(j)}
     for c in rep["clips"]:
+        k = gate.get(c["id"])
+        if k is not None and not ((k["composite"] or 0) >= min_score and not k["blockers"]):
+            skipped_clips.append({"id": c["id"], "issues": c["issues"] + [f"score {k['composite']} < {min_score}" if not k["blockers"] else f"blockers: {k['blockers']}"]})
+            continue
         if c["file"] and (c["pass"] or include_failing):
             shutil.copy(c["file"], out / Path(c["file"]).name)
             p = next(p for p in plan["clips"] if p["id"] == c["id"])

@@ -1,6 +1,6 @@
 """Local signals, all returning a per-second series (list of floats, index = second).
 No GPU or paid API. PANNs / YOLO / TalkNet plug in later as extra series with the same shape."""
-import json, re
+import json, math, re
 from .util import ffmpeg, run, median, mad, note_skipped
 
 LAUGH = re.compile(r"\b(ha(ha)+|lol|lmao|laugh\w*|oh my god|omg|no way|what the|insane|crazy|unbelievable|holy|"
@@ -313,3 +313,15 @@ def zscore_local(v, win=600):
         k = pts[min(len(pts) - 1, round(i / step))]  # nearest sampled neighbourhood (pts are multiples of step)
         out.append(round((v[i] - med[k]) / (1.4826 * dev[k] + 1e-6 if dev[k] > 1e-9 else 1.0), 2))
     return out
+
+
+def clips_series(clips, duration, floor_w=10.0):
+    """Viewer-made clips of this VOD -> per-second series: each clip is a triangular bump over its own span (at least `floor_w` s wide) with height log(views+1).
+    Viewers clip what they just watched: the clip's END is the moment, so the bump is centred on the second half of the clip."""
+    s = [0.0] * (int(duration) + 1)
+    for c in clips or []:
+        w = max(c.get("dur", 30.0), floor_w)
+        mid, h = c["t"] + c.get("dur", 30.0) * 0.6, math.log1p(max(0, c.get("views", 0))) + 1.0
+        for i in range(max(0, int(mid - w / 2)), min(len(s), int(mid + w / 2) + 1)):
+            s[i] = max(s[i], h * (1 - abs(i - mid) / (w / 2 + 1e-9)))
+    return s

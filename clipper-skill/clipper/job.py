@@ -167,7 +167,7 @@ def run(j, stop_after="qc", log=print):
     return next_step(j)
 
 
-EDIT_KEYS = {"caption_y", "start_sentences", "end_sentences", "complete", "start_shift", "end_shift", "captions", "caption_scale", "zoom", "layout", "focus_x", "drop", "broll_dir", "no_broll", "music",
+EDIT_KEYS = {"tighten", "sfx", "caption_y", "start_sentences", "end_sentences", "complete", "start_shift", "end_shift", "captions", "caption_scale", "zoom", "layout", "focus_x", "drop", "broll_dir", "no_broll", "music",
              "music_db", "audio", "upscale", "interpolate", "zooms_clear", "zoom_add", "logo", "fade", "regions", "pct", "swap", "filler", "hook", "progress",
              "caption_edits", "caption_emoji", "caption_emphasis", "layout_proposal", "layout_approve", "layout_reject", "card"}
 
@@ -210,6 +210,10 @@ def edit_clip(j, cid, ops):
     for k, ck in (("caption_emoji", "emoji"), ("caption_emphasis", "emphasis")):
         if k in ops:
             c["caption"][ck] = ops[k]
+    if "tighten" in ops:  # remove pauses over 0.8 s inside the clip (jump cuts); opt-in
+        c["tighten"] = ops["tighten"] == "on"
+    if "sfx" in ops:  # synthesised pop at the headline + whoosh before each punch-in (opt-in)
+        c["sfx"] = ops["sfx"] == "on"
     if "caption_y" in ops:  # px: + moves the captions UP (bottom margin grows), - down; clamped so they stay on the frame
         c["caption"]["y"] = max(-300, min(900, int(ops["caption_y"])))
     if "caption_scale" in ops:
@@ -300,7 +304,7 @@ def _ingest(j, o):
         raise SystemExit(f"not a decodable media file (no video/audio stream or zero duration): {path}")
     chat = o["chat"] or next((str(p) for p in j.p("media").glob("*live_chat*")), None) or ingest.fetch_chat(o["src"], j.p("media"), info["duration"], bool(o.get("chat_full")))
     jsave(j.p("source.json"), {"path": str(Path(path).resolve()), "info": info, "meta": {k: v for k, v in meta.items() if k != "heatmap"},
-                               "chat": chat, "fingerprint": file_fingerprint(path), "heatmap": meta.get("heatmap")})
+                               "viewer_clips": ingest.fetch_clips(o["src"], j.p("media")), "chat": chat, "fingerprint": file_fingerprint(path), "heatmap": meta.get("heatmap")})
 
 
 def _transcribe(j, o):
@@ -360,7 +364,8 @@ def _signals(j, o):
     chat_s, chat_info = S.chat_series_covered(chat, d, chat_mod.load_coverage(src.get("chat")), with_info=True) if chat else ([], {})
     if chat_info is not None and chat:
         chat_info["aligned_shift_s"] = shift
-    sig = {"speech": S.text_series(words, d), "audio": audio, "visual": visual, "chat": chat_s, "heat": S.heat_series(src.get("heatmap"), d), "events": events, "ocr": ocr}
+    sig = {"speech": S.text_series(words, d), "audio": audio, "visual": visual, "chat": chat_s, "heat": S.heat_series(src.get("heatmap"), d), "events": events, "ocr": ocr,
+           "clips": S.clips_series(jload(src["viewer_clips"], []), d) if src.get("viewer_clips") else []}
     jsave(j.p("signals.json"), {**sig, "cuts": cuts, "detail": detail, "chat_spikes": S.spikes(sig["chat"], min_abs=8) if chat else [], "chat_info": chat_info,
                                 "models": [m for m, k in (("PANNs", "events"), ("RapidOCR", "ocr")) if any(sig[k])]})
 
@@ -369,7 +374,8 @@ def _candidates(j, o):
     src, words, sig = jload(j.p("source.json")), jload(j.p("transcript.json"))["words"], jload(j.p("signals.json"))
     d = src["info"]["duration"]
     prof = score.auto_profile(words, d, sig) if o["profile"] == "auto" else o["profile"]
-    series = {k: sig.get(k, []) for k in ("speech", "audio", "visual", "chat", "events", "ocr", "heat")}
+    skip = set(os.environ.get("CLIPPER_EXCLUDE_SIGNALS", "").split(","))  # benchmarks labelled from viewer clips must not also use them as a signal (circular)
+    series = {k: ([] if k in skip else sig.get(k, [])) for k in ("speech", "audio", "visual", "chat", "events", "ocr", "heat", "clips")}
     cs = score.candidates(words, d, series, prof, n=min(120, max(40, int(o["clips"]) * 4)), cuts=sig.get("cuts"), reaction=sig.get("events"))
     if o.get("live_events") and Path(o["live_events"]).exists():  # candidates found during the stream: same refinement, small evidence bonus
         cs = score.dedupe(sorted(cs + score.live_candidates(words, d, jload(o["live_events"], []), sig.get("cuts")), key=lambda c: -c["score"]))

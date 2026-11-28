@@ -39,7 +39,7 @@ TOOLS = {
     "get_clip_candidates": (["status"], ["job"], {}, "sync", "The ranked clips in plan.json (alias of get_job_status)."),
     "review_clip": (["critique"], ["job"], {"packet": ("bool", None), "submit": ("path", None), "unavailable": ("str", None)}, "sync",
                     "Editor-critic review of the rendered clips. packet=true writes contact sheets for the vision pass; submit=<findings file>; unavailable=<why> if you cannot view images."),
-    "edit_clip": (["edit"], ["job", "clip"], {"end_sentences": ("int", None), "start_sentences": ("int", None), "complete": ("bool", None), "start_shift": ("float", None), "end_shift": ("float", None), "captions": ("str", STYLES), "caption_scale": ("float", None), "caption_y": ("int", None),
+    "edit_clip": (["edit"], ["job", "clip"], {"end_sentences": ("int", None), "start_sentences": ("int", None), "complete": ("bool", None), "start_shift": ("float", None), "end_shift": ("float", None), "captions": ("str", STYLES), "caption_scale": ("float", None), "caption_y": ("int", None), "sfx": ("str", ["on", "off"]), "tighten": ("str", ["on", "off"]),
                   "zoom": ("float", None), "zoom_at": ("float", None), "zoom_for": ("float", None), "zoom_amt": ("float", None), "no_zooms": ("bool", None),
                   "layout": ("str", ["fill", "fit"]), "focus_x": ("float", None), "drop": ("bool", None), "broll_dir": ("path", None), "no_broll": ("bool", None),
                   "music": ("path", None), "music_db": ("float", None), "audio": ("str", ["clean", "raw"]), "upscale": ("str", ["auto", "ai", "off"]), "interpolate": ("bool", None),

@@ -310,6 +310,25 @@ def load_align(chat_path):
         return False
 
 
+def twitch_clips(video_id, get=None, top=100):
+    """Clips viewers made of THIS VOD, via the public GQL the web player uses: [{"t": offset s in the VOD, "dur": s, "views": n}]. Unofficial: [] on any failure
+    (the caller records the skipped feature). Only clips whose video id is this VOD count; clips of a deleted VOD carry no offset and are ignored."""
+    get = get or _http
+    hdr = {"Client-ID": TWITCH_CLIENT, "Content-Type": "text/plain"}
+    q = lambda t: json.dumps({"query": t}).encode()
+    login = ((((get(TWITCH_GQL, q('{ video(id:"%s"){ owner{ login } } }' % int(video_id)), hdr).get("data") or {}).get("video") or {}).get("owner") or {}).get("login"))
+    if not login or not re.fullmatch(r"\w{1,40}", login):
+        return []
+    r = get(TWITCH_GQL, q('{ user(login:"%s"){ clips(first:%d, criteria:{period:ALL_TIME, sort:VIEWS_DESC}){ edges{ node{ viewCount durationSeconds videoOffsetSeconds video{ id } } } } } }' % (login, top)), hdr)
+    edges = ((((r.get("data") or {}).get("user") or {}).get("clips") or {}).get("edges")) or []
+    out = []
+    for e in edges:
+        n = e.get("node") or {}
+        if str((n.get("video") or {}).get("id")) == str(video_id) and isinstance(n.get("videoOffsetSeconds"), (int, float)):
+            out.append({"t": float(n["videoOffsetSeconds"]), "dur": float(n.get("durationSeconds") or 30), "views": int(n.get("viewCount") or 0)})
+    return out
+
+
 def selfcheck(get=None):
     """Probe the unofficial endpoints with a real, current example each (no download). -> {"twitch_vod_chat": (ok, detail), "kick_vod_chat": ..., "kick_live_chat": ...}.
     Run it when chat stops arriving: it says which endpoint changed."""
@@ -327,6 +346,10 @@ def selfcheck(get=None):
             raise RuntimeError("no past broadcast found on the probe channels (not necessarily a breakage)")
         rows = _tw_page(vid, 600) if get is _http else []
         out["twitch_vod_chat"] = (True, f"video {vid}: {len(rows)} messages on the first page")
+        try:
+            out["twitch_clips"] = (True, f"{len(twitch_clips(vid, get))} viewer clips of video {vid} (0 is normal: most VODs have none)")
+        except Exception as e:
+            out["twitch_clips"] = (False, f"{type(e).__name__}: {str(e)[:120]}")
     except Exception as e:
         out["twitch_vod_chat"] = (False, f"{type(e).__name__}: {str(e)[:120]}")
     try:

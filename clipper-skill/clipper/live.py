@@ -123,15 +123,17 @@ class LiveTranscriber:
     """Transcribes the newest buffer segments every `every` seconds. Words get stream PTS. Overlap is re-read but never re-emitted.
     `fn(wav_path) -> [{"w","s","e"}]` (times relative to the wav); default is faster-whisper small + VAD."""
 
-    def __init__(self, buf, fn=None, every=32, log=None):
+    def __init__(self, buf, fn=None, every=32, log=None, prompt=""):
         self.buf, self.fn, self.every, self.last_end, self.next_seg, self.model = Path(buf), fn, every, 0.0, 0, None
-        self.log = log
+        self.log, self.prompt = log, prompt
 
     def _fn(self, wav):
+        from .transcribe import VAD, _gpu
         if self.model is None:
             from faster_whisper import WhisperModel
-            self.model = WhisperModel("small", device="cuda" if shutil.which("nvidia-smi") else "cpu", compute_type="float16" if shutil.which("nvidia-smi") else "int8")
-        segs, _ = self.model.transcribe(str(wav), word_timestamps=True, vad_filter=True)
+            gpu = _gpu()
+            self.model = WhisperModel(os.environ.get("CLIPPER_LIVE_MODEL", "small"), device="cuda" if gpu else "cpu", compute_type="float16" if gpu else "int8")
+        segs, _ = self.model.transcribe(str(wav), word_timestamps=True, vad_filter=True, vad_parameters=VAD, **({"initial_prompt": self.prompt} if self.prompt else {}))
         return [{"w": w.word.strip(), "s": w.start, "e": w.end} for s in segs for w in (s.words or []) if w.word.strip()]
 
     def poll(self, done_segs):
@@ -156,6 +158,34 @@ class LiveTranscriber:
         if new:
             self.last_end = new[-1]["e"]
         return new
+
+
+class AsyncTranscriber:
+    """Runs LiveTranscriber.poll on a worker thread, one pass at a time. A CPU model can need longer than the 32 s it covers: inline, that stalled chat bins,
+    audio spikes and clip extraction. poll() never blocks: it starts a pass when idle (on a snapshot of the finished segments) and returns the words that
+    finished since the last call, in order, each exactly once."""
+
+    def __init__(self, lt):
+        self.lt, self.done, self.busy, self.lock = lt, collections.deque(), False, threading.Lock()
+
+    def poll(self, done_segs):
+        with self.lock:
+            start = not self.busy
+            self.busy = self.busy or start
+        if start:
+            threading.Thread(target=self._run, args=(list(done_segs),), daemon=True).start()
+        out = []
+        while self.done:
+            out += self.done.popleft()
+        return out
+
+    def _run(self, names):
+        try:
+            self.done.append(self.lt.poll(names))
+        except Exception as e:  # one bad pass (a segment pruned mid-read, a model error) must not kill the recording
+            note_skipped("a live transcription pass", str(e)[:100])
+        finally:
+            self.busy = False
 
 
 def stream_url(src):
@@ -256,13 +286,13 @@ def monitor(src, out_dir, chat_src=None, latency=8.0, record=True, log=print, ma
     if chat_src:
         threading.Thread(target=chat_src, args=(sink, stop), daemon=True).start()
     chat_det, aud_det, seen, bin_i = SpikeDetector(60, 6.0, 8, warmup), SpikeDetector(60, 4.0, 1, warmup), collections.OrderedDict(), 0
-    lt = LiveTranscriber(buf) if stt and importlib.util.find_spec("faster_whisper") else None
+    lt = AsyncTranscriber(LiveTranscriber(buf)) if stt and importlib.util.find_spec("faster_whisper") else None
     sp_det, spbin = SpikeDetector(60, 5.0, 3, warmup), {}
     sp_f = open(out / "live-transcript.jsonl", "a")
     live_words = collections.deque(maxlen=6000)   # recent words for live judging context
     if stt and not lt:
         note_skipped("live speech transcription", "faster-whisper not installed: chat + audio spikes only")
-    events, done_extract, all_events = [], set(), []
+    events, done_extract, all_events = [], {}, []  # done_extract: window start -> end it was extracted to
     ev_f = open(out / "events.jsonl", "a")
 
     def add_event(e):
@@ -326,8 +356,9 @@ def monitor(src, out_dir, chat_src=None, latency=8.0, record=True, log=print, ma
                         spbin.pop(k, None)
                 for w in merge_events(events, pre, post):
                     key = round(w["start"])
-                    if w["end"] <= now and key not in done_extract:
-                        done_extract.add(key)
+                    if w["end"] <= now and (key not in done_extract or w["end"] > done_extract[key] + 5):  # a later event grew this window: cut it again, longer
+                        done_extract[key] = w["end"]
+                        all_events[:] = [e for e in all_events if round(e["start"]) != key]
                         f = extract(buf, segs, int(w["start"] // SEG), int(w["end"] // SEG), w["start"], w["end"], out / f"prelim_{hms(w['start']).replace(':', '-')}.mkv")
                         w["clip"] = str(f) if f else None
                         all_events.append(w)

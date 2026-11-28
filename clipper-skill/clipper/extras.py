@@ -90,3 +90,65 @@ def contact_sheets(strips, out_dir, per=5, width=1600):
         if r.returncode == 0 and dst.exists():
             paths.append(str(dst))
     return paths
+
+
+SFX = {  # synthesised with ffmpeg lavfi: no sample library, no licence question
+    "whoosh": "anoisesrc=d=0.45:c=pink:a=0.6:r=48000,highpass=f=500,lowpass=f=7000,afade=t=in:d=0.2,afade=t=out:st=0.2:d=0.25",
+    "pop": "aevalsrc='sin(2*PI*(1100-5000*t)*t)*exp(-28*t)':d=0.16:s=48000",
+}
+
+
+def sfx_wav(kind, out_dir):
+    """Cached wav of a synthesised effect ('whoosh' | 'pop') -> path or None if ffmpeg could not make it."""
+    from .util import ffmpeg, run
+    f = Path(out_dir) / f"_sfx_{kind}.wav"
+    if not f.exists():
+        r = run([ffmpeg(), "-y", "-v", "error", "-f", "lavfi", "-i", SFX[kind], "-ac", "1", str(f)], timeout=60)
+        if r.returncode:
+            f.unlink(missing_ok=True)
+            return None
+    return str(f)
+
+
+def sfx_events(clip, hook):
+    """Where effects go: a pop as the headline appears, a whoosh just before each punch-in. -> [(t_seconds, kind)]. Nothing else: sound design is sparing."""
+    ev = [(0.08, "pop")] if hook else []
+    return ev + [(max(0.0, z["t"] - 0.12), "whoosh") for z in clip.get("zooms") or []]
+
+
+TIGHT_GAP, TIGHT_KEEP = 0.8, 0.25   # remove a pause longer than this between two words, leaving this much silence
+
+
+def tighten_plan(words, s, e):
+    """Dead air inside the clip [s, e]: -> removed [(g0, g1)] in SOURCE time. Each pause longer than TIGHT_GAP between two spoken words loses its middle, so
+    both cuts fall in silence (a word is never touched) and TIGHT_KEEP of the pause stays for breathing room. Leading/trailing silence is not handled here."""
+    cw = [w for w in words if s - 0.01 <= w["s"] < e - 0.05]
+    out = []
+    for a, b in zip(cw, cw[1:]):
+        gap = b["s"] - a["e"]
+        if gap > TIGHT_GAP:
+            out.append((round(a["e"] + TIGHT_KEEP * 0.45, 3), round(b["s"] - TIGHT_KEEP * 0.55, 3)))
+    return out
+
+
+def time_map(removed, s):
+    """-> f(t): clip-relative time of source time t after the removed spans are gone. A time inside a removed span maps to its start."""
+    def f(t):
+        cut = 0.0
+        for g0, g1 in removed:
+            if t >= g1:
+                cut += g1 - g0
+            elif t > g0:
+                cut += t - g0
+        return round(t - s - cut, 3)
+    return f
+
+
+def kept_expr(removed, s, e):
+    """ffmpeg select() expression (t relative to the clip start) that keeps everything except the removed spans."""
+    pts, k = [0.0], []
+    for g0, g1 in removed:
+        k.append((pts[-1], g0 - s))
+        pts.append(g1 - s)
+    k.append((pts[-1], e - s))
+    return "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in k)

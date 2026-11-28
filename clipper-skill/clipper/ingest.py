@@ -1,7 +1,7 @@
 """Source classification, download (yt-dlp), chat loading. No DRM circumvention; auth is the user's own cookies."""
 import json, re, shutil
 from pathlib import Path
-from .util import run, probe, jload, validate_source, safe_path, ffmpeg
+from .util import run, probe, jload, validate_source, safe_path, ffmpeg, note_skipped
 
 HOSTS = [("youtube", r"(youtube\.com|youtu\.be)"), ("twitch_clip", r"clips\.twitch\.tv"), ("twitch", r"twitch\.tv"), ("kick", r"kick\.com"), ("facebook", r"(facebook\.com|fb\.watch)"), ("tiktok", r"tiktok\.com"),
          ("instagram", r"instagram\.com"), ("x", r"(twitter\.com|x\.com)"), ("reddit", r"(reddit\.com|redd\.it)"), ("vimeo", r"vimeo\.com"), ("rumble", r"rumble\.com"),
@@ -141,3 +141,21 @@ def fetch_chat(src, dest, duration=None, full=False):
     out = Path(dest) / "twitch_chat.json"
     r = run([exe, "chatdownload", "--id", m[1], "-o", str(out)], timeout=900)
     return str(out) if r.returncode == 0 and out.exists() else None
+
+
+def fetch_clips(src, dest):
+    """Viewer-made clips of a Twitch VOD (a strong, free signal: people clipped it). -> path of viewer_clips.json or None. Never stops the job."""
+    from . import chat
+    vid = chat.twitch_video_id(src)
+    if not vid:
+        return None
+    try:
+        rows = chat.twitch_clips(vid)
+    except Exception as e:
+        note_skipped("viewer clips", f"{type(e).__name__}: {str(e)[:100]} (unofficial endpoint; `clipper doctor --chat` probes it)")
+        return None
+    if not rows:
+        return None
+    p = Path(dest) / "viewer_clips.json"
+    p.write_text(json.dumps(rows))
+    return str(p)
