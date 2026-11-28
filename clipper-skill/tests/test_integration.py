@@ -621,3 +621,33 @@ def test_caption_style_sheet_is_made_from_the_real_clip(spoken, tmp_path, ff):
     img = Image.open(png)
     assert len(shown) >= 3 and img.size[0] >= 270 * 3 and img.size[1] >= 480
     assert len(set(img.convert("L").resize((64, 64)).getdata())) > 20, "sheet must contain real picture content, not a blank canvas"
+
+
+def test_music_swap_after_a_claim_replaces_only_that_track_and_exports_notes(spoken, tmp_path, ff, monkeypatch):
+    import argparse
+    from clipper import cli, flow, music as MU
+    from clipper.util import probe as pr
+    monkeypatch.setenv("CLIPPER_MUSIC_DIR", str(tmp_path / "lib"))
+    monkeypatch.chdir(tmp_path)
+    MU.make_beds()
+    d, v, ws = spoken
+    j = J.create(str(v), tmp_path / "jobs", clips=2, transcript=str(d / "w.json"), profile="podcast", speakers="off", quality="draft")
+    J.run(j, "select", log=lambda *_: None)
+    monkeypatch.setattr(cli, "ROOT", str(tmp_path / "jobs"))
+    ns = lambda **k: argparse.Namespace(job=j.id, **k)
+    cli.cmd_design(ns(clip=None, set=None, no_music=False, music_file=None, music_title=None))
+    J.run(j, "qc", log=lambda *_: None)
+    plan = util.jload(j.p("plan.json"))
+    claimed = plan["clips"][0]["music"]["title"]
+    meta, _ = flow.export(j, tmp_path / "out", variants=("nomusic",))
+    notes = (tmp_path / "out" / "upload_notes.md").read_text()
+    assert "copyright check" in notes and claimed in notes and "no-music version" in notes
+    assert all((tmp_path / "out" / m["nomusic_file"]).exists() for m in meta)
+    before = {m["file"]: (tmp_path / "out" / m["file"]).stat().st_size for m in meta}
+    cli.cmd_music_swap(ns(claimed=claimed, file=None, license=None, source=None, nomusic=False))
+    after = util.jload(j.p("plan.json"))
+    new = {c["music"]["title"] for c in after["clips"] if not c.get("dropped") and c.get("music")}
+    assert claimed not in new and new, new
+    rep = list((j.p("export", "replacements")).glob("clip_*.mp4"))
+    assert rep and all(pr(str(f))["height"] == 1920 for f in rep)
+    assert util.jload(j.p("music_swaps.json"))[0]["claimed"] == claimed

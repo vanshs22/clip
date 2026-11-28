@@ -20,9 +20,9 @@ def polish(j, rounds=C.MAX_ROUNDS, log=print):
     return C.summarize(j)
 
 
-def export(j, out, include_failing=False, min_score=None):
+def export(j, out, include_failing=False, min_score=None, ids=None, gate=True, variants=()):
     rep, plan = jload(j.p("report.json")), jload(j.p("plan.json"))
-    if j.opts.get("review"):
+    if j.opts.get("review") and gate:
         from . import stages
         stages.require(j, "done")  # the user said yes to clips, design, captions and the final video
     if j.opts.get("draft"):
@@ -35,6 +35,8 @@ def export(j, out, include_failing=False, min_score=None):
         from . import scorecard
         gate = {k["clip"]: k for k in scorecard.compute(j)}
     for c in rep["clips"]:
+        if ids is not None and c["id"] not in ids:
+            continue
         k = gate.get(c["id"])
         if k is not None and not ((k["composite"] or 0) >= min_score and not k["blockers"]):
             skipped_clips.append({"id": c["id"], "issues": c["issues"] + [f"score {k['composite']} < {min_score}" if not k["blockers"] else f"blockers: {k['blockers']}"]})
@@ -48,11 +50,40 @@ def export(j, out, include_failing=False, min_score=None):
                          "description": (p.get("reason") or "")[:200], "hashtags": platforms.hashtags(p.get("title", ""), ht, j.opts.get("platform", "universal"))},
                          "start": c["start"], "end": c["end"], "text": p["text"], "score": c["score"],
                          "boundary_quality": c.get("boundary_quality"), "warnings": c.get("warnings", []), "issues": c["issues"]})
+            if "nomusic" in variants and p.get("music"):  # the same clip without the music bed: the platform's own trending sound goes on in the app
+                nm = J.render_variant(j, p, music=None)
+                shutil.copy(nm, out / (Path(c["file"]).stem + "_nomusic.mp4"))
+                meta[-1]["nomusic_file"] = Path(c["file"]).stem + "_nomusic.mp4"
         else:
             skipped_clips.append({"id": c["id"], "issues": c["issues"]})
+    notes(j, out, meta, plan)
     summary = final_report(j)
     jsave(out / "metadata.json", {"clips": meta, "not_exported": skipped_clips, "run": rep.get("run"), "verdicts": summary})
     return meta, skipped_clips
+
+
+def notes(j, out, meta, plan):
+    """upload_notes.md: per clip, the music's licence (or that there is none), the check to run before posting, and the niche's trending sounds to add IN THE APP."""
+    from . import music as MU
+    tr = MU.load_trends()
+    top = [f"{e.get('artist') + ' - ' if e.get('artist') else ''}{e['title']} ({e['uses']} videos)" for e in (tr or {}).get("sounds", [])[:5]]
+    lines = ["# Upload notes", "", "Run the platform's own copyright check on every file BEFORE posting. If it flags the music, ask for a swap: `clipper music-swap JOB --claimed \"TITLE\"`.", ""]
+    for m in meta:
+        p = next((x for x in plan["clips"] if m["file"].startswith(f"clip_{x['id']:02d}")), None) or {}
+        mu = p.get("music")
+        lines += [f"## {m['file']}", f"- title: {m.get('social', {}).get('title', '')}", f"- hashtags: {' '.join(m.get('social', {}).get('hashtags', []))}"]
+        if mu:
+            lines.append(f"- music in the file: {mu.get('title')} | licence: {mu.get('license')} | source: {mu.get('source')}" + (f" | attribution: {mu['attribution']}" if mu.get("attribution") else "") + ("  (PLACEHOLDER bed)" if mu.get("placeholder") else ""))
+            if "user-supplied" in str(mu.get("license", "")).lower():
+                lines.append("- CLAIM RISK: user-supplied track, not cleared by this tool. Platform check before posting.")
+        else:
+            lines.append("- music in the file: none")
+        if m.get("nomusic_file"):
+            lines.append(f"- no-music version for adding a trending sound in the app: {m['nomusic_file']}")
+        lines.append("")
+    if top:
+        lines += ["## Trending sounds in this niche (from the scout; add inside the app, where they are licensed)"] + [f"- {t}" for t in top] + [""]
+    (Path(out) / "upload_notes.md").write_text("\n".join(lines), encoding="utf-8")
 
 
 def final_report(j):

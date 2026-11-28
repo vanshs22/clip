@@ -11,7 +11,7 @@ def _zoom(kind, t):
     return {"t": round(t, 2), "kind": kind, **KINDS[kind]}
 
 
-def propose(clip, words, profile="", cuts=(), cat=None, music_ok=True):
+def propose(clip, words, profile="", cuts=(), cat=None, music_ok=True, trend=(), music_title=None):
     """-> the design dict (zooms, sfx, tighten, music, why). `words`: the full transcript; `cuts`: source scene cuts (not used for placement here, the renderer drops zooms near a cut)."""
     s, e = clip["final_start"], clip["final_end"]
     d = e - s
@@ -36,12 +36,13 @@ def propose(clip, words, profile="", cuts=(), cat=None, music_ok=True):
     tighten = gone >= 1.0
     if tighten:
         why.append(f"jump cuts: {gone:.1f}s of dead air in pauses over {extras.TIGHT_GAP}s (each cut gets a punch-in and a whoosh)")
-    m = music.pick(clip, profile, cat) if music_ok else None
+    opts = music.rank(clip, profile, cat, trend)[:3] if music_ok else []
+    m = next((e for e in opts if e["title"] == music_title), None) if music_title else (opts[0] if opts else None)
     if m:
         why.append(f"music: '{m['title']}' ({'/'.join(m['mood'])}, {m['license']})" + (" PLACEHOLDER bed: add real tracks with `clipper music add`" if m.get("placeholder") else ""))
     elif music_ok:
         why.append("no music: library is empty (`clipper music beds` makes placeholders, `clipper music add` adds real tracks)")
-    return {"zooms": zooms, "sfx": True, "tighten": tighten, "music": m, "why": why}
+    return {"zooms": zooms, "sfx": True, "tighten": tighten, "music": m, "why": why, "music_options": [{"title": e["title"], "mood": e["mood"], "license": e["license"], "placeholder": bool(e.get("placeholder"))} for e in opts]}
 
 
 def validate(d, dur):

@@ -167,9 +167,18 @@ def run(j, stop_after="qc", log=print):
     return next_step(j)
 
 
-EDIT_KEYS = {"design", "tighten", "sfx", "caption_y", "start_sentences", "end_sentences", "complete", "start_shift", "end_shift", "captions", "caption_scale", "zoom", "layout", "focus_x", "drop", "broll_dir", "no_broll", "music",
+EDIT_KEYS = {"music_entry", "design", "tighten", "sfx", "caption_y", "start_sentences", "end_sentences", "complete", "start_shift", "end_shift", "captions", "caption_scale", "zoom", "layout", "focus_x", "drop", "broll_dir", "no_broll", "music",
              "music_db", "audio", "upscale", "interpolate", "zooms_clear", "zoom_add", "logo", "fade", "regions", "pct", "swap", "filler", "hook", "progress",
              "caption_edits", "caption_emoji", "caption_emphasis", "layout_proposal", "layout_approve", "layout_reject", "card"}
+
+
+def _music_from(m):
+    """Plan form of a music choice: a catalog entry (file relative to the library, or absolute) or a user-supplied dict -> {"file", "db", licence fields}, or None."""
+    from . import music as MU
+    if not isinstance(m, dict):
+        return None
+    f = Path(m["file"]) if Path(m["file"]).is_absolute() else MU.home() / m["file"]
+    return {"file": str(f), "db": -20.0, **{k: m.get(k) for k in ("title", "license", "source", "attribution", "placeholder")}}
 
 
 def _by_sentence(c, words, ops):
@@ -220,11 +229,10 @@ def edit_clip(j, cid, ops):
         if "tighten" in clean:
             c["tighten"] = clean["tighten"]
         if "music" in dz:
-            from . import music as MU
-            m = dz["music"]
-            f = (Path(m["file"]) if Path(m["file"]).is_absolute() else MU.home() / m["file"]) if isinstance(m, dict) else None
-            c["music"] = {"file": str(f), "db": -20.0, **{k: m.get(k) for k in ("title", "license", "source", "attribution", "placeholder")}} if f else None
+            c["music"] = _music_from(dz["music"])
         c["design"] = {"why": dz.get("why", []), "by": dz.get("by", "rules")}
+    if "music_entry" in ops:  # only the music: a catalog entry/dict, or None for no music (used by `music swap`, `design --music-*`)
+        c["music"] = _music_from(ops["music_entry"])
     if "tighten" in ops:  # remove pauses over 0.8 s inside the clip (jump cuts); opt-in
         c["tighten"] = ops["tighten"] == "on"
     if "sfx" in ops:  # synthesised pop at the headline + whoosh before each punch-in (opt-in)
@@ -459,6 +467,15 @@ def _speakers(j, o):
 
 
 QUALITY = {"draft": {"crf": 28, "preset": "veryfast"}, "normal": {"crf": 20, "preset": "medium"}, "high": {"crf": 17, "preset": "slow"}}
+
+
+def render_variant(j, c, **change):
+    """Render ONE clip with a few fields changed (e.g. music=None for the no-music export) with exactly the job's settings; the render cache keeps both files. -> path."""
+    o = j.opts
+    src, words, plan = jload(j.p("source.json")), jload(j.p("transcript.json"))["words"], jload(j.p("plan.json"))
+    ro = {"style": o["style"], "profile": (plan or {}).get("profile") or o.get("profile"), "style_file": o.get("style_file"), "logo": o.get("logo"), "fade": o.get("fade"),
+          "platform": o.get("platform", "universal"), "src_fp": src["fingerprint"], "quality": QUALITY.get(o.get("quality", "normal"), QUALITY["normal"])}
+    return str(R.render_clip(src["path"], {**c, **change}, j.p("renders"), words, src["info"], o["draft"], cuts=(jload(j.p("signals.json")) or {}).get("cuts", []), spk=jload(j.p("speakers.json")), opts=ro))
 
 
 def _render(j, o):

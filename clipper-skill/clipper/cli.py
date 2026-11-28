@@ -390,14 +390,74 @@ def cmd_design(a):
             dz = json.loads(Path(a.set).read_text())
             dz["by"] = "model"
         else:
-            dz = D.propose(c, words, plan.get("profile", ""), cuts, cat, not a.no_music)
+            dz = D.propose(c, words, plan.get("profile", ""), cuts, cat, not a.no_music, MU.trend_moods(MU.load_trends()), a.music_title)
             if a.music_file:
                 dz["music"] = {"file": str(Path(a.music_file).resolve()), "title": Path(a.music_file).stem, "license": "user-supplied", "source": "user"}
         J.edit_clip(j, c["id"], {"design": {**dz, "music": dz.get("music") if "music" in dz else None} if (a.no_music or "music" in dz) else {k: v for k, v in dz.items() if k != "music"}})
         print(f"clip {c['id']}: zooms={[(z['t'], z['kind']) for z in dz.get('zooms', [])]} sfx={dz.get('sfx')} tighten={dz.get('tighten')} music={(dz.get('music') or {}).get('title')}")
         for w in dz.get("why", []):
             print(f"   - {w}")
+        if dz.get("music_options"):
+            print("   music options (ASK THE USER: use #1, another, their own file, or none): " + "; ".join(f"{k + 1}. {o['title']} [{'/'.join(o['mood'])}; {o['license']}]" for k, o in enumerate(dz["music_options"])))
     print(f"\nNext: clipper render {j.id} --draft   (look at it), then clipper check {j.id}, show the user, clipper approve {j.id} design")
+
+
+def cmd_trends(a):
+    """Which sounds are working in the niche (metadata only: nothing is downloaded). Saves music_trends.json for `design` and upload_notes.md."""
+    from . import music as MU, trends
+    rep = trends.scout(a.niche or "", a.urls or [], a.days, a.per_source, a.cookies, out=a.out)
+    print(f"scanned {rep['videos_scanned']} videos ({rep['videos_in_window']} in the last {a.days} days); no music info on {rep['dropped_no_music_info']}, original sound on {rep['dropped_original_sound']}")
+    for e in rep["sounds"][:15]:
+        ms, bpm = MU.moods_from(f"{e['title']} {' '.join(e['tags'])}")
+        print(f"  {e['uses']:>3} videos {e['views']:>11,} views  {(e['artist'] + ' - ' if e['artist'] else '') + e['title'][:60]}  [{','.join(e['platforms'])}]  moods~{ms[:2] or '?'}")
+    for src, why in rep["gaps"].items():
+        print(f"GAP {src}: {why}")
+    if not rep["sounds"]:
+        print("no sounds found: platforms often hide their sound library from extractors; try more channel/hashtag URLs, or --cookies for Instagram/Facebook")
+    print(f"saved {a.out}. Licensed lookalikes: clipper music suggest {a.out}")
+
+
+def cmd_music_suggest(a):
+    from . import music as MU
+    rep = MU.load_trends(a.report)
+    if not rep or not rep.get("sounds"):
+        sys.exit("no trends report: run clipper trends scout first")
+    cat = MU.catalog()
+    for e in rep["sounds"][:a.top]:
+        q = MU.search_queries(e)
+        best = MU.rank({"id": 0}, "", cat, q["moods"])[:1]
+        print(f"{e['uses']:>3} videos  {e['title'][:50]}  moods~{q['moods'][:2] or '?'} bpm~{q['bpm'] or '?'}  (from the title/tags, not the audio)")
+        print(f"      closest licensed track in your library: {best[0]['title'] if best else 'none: library empty'}")
+        print(f"      find a licensed lookalike: search \"{q['query']}\" on {q['links'][0]}  |  {q['links'][2]}")
+
+
+def cmd_music_swap(a):
+    """After the platform's copyright check flags a track: replace it in every clip that used it, re-render only those, write them to export/replacements/."""
+    from . import flow, music as MU, stages
+    j = get(a)
+    plan = jload(j.p("plan.json"))
+    hit = [c for c in plan["clips"] if not c.get("dropped") and (c.get("music") or {}).get("title") == a.claimed]
+    if not hit:
+        sys.exit(f"no clip uses a track titled {a.claimed!r}: " + str(sorted({(c.get("music") or {}).get("title") for c in plan["clips"] if c.get("music")})))
+    was_done = stages.status(j)["stage"] == "done"
+    trend = MU.trend_moods(MU.load_trends())
+    for c in hit:
+        if a.file:
+            new = {"file": str(Path(a.file).resolve()), "title": Path(a.file).stem, "license": a.license or "user-supplied", "source": a.source or "user"}
+        else:
+            new = MU.pick(c, plan.get("profile", ""), None, trend, exclude={a.claimed})
+            if not new:
+                sys.exit("no other track in the library: add one (clipper music add ...) or pass --file")
+        J.edit_clip(j, c["id"], {"music_entry": new})
+        print(f"clip {c['id']}: {a.claimed!r} -> {new['title']!r}")
+    if was_done:
+        stages.resign(j, f"music swap {a.claimed}")
+    J.run(j, "qc", log=lambda *_: None)
+    out = j.p("export", "replacements")
+    meta, bad = flow.export(j, out, ids={c["id"] for c in hit}, gate=False, variants=("nomusic",) if a.nomusic else ())
+    swaps = jload(j.p("music_swaps.json"), []) or []
+    jsave(j.p("music_swaps.json"), swaps + [{"claimed": a.claimed, "clips": [c["id"] for c in hit], "at": __import__("time").strftime("%Y-%m-%d %H:%M:%S")}])
+    print(f"wrote {len(meta)} replacement clips to {out} ({len(bad)} failed QC). Run the platform check on them again before posting.")
 
 
 def cmd_music(a):
@@ -483,7 +543,7 @@ def cmd_polish(a):
 def cmd_export(a):
     from . import flow
     j = get(a)
-    meta, bad = flow.export(j, a.out or j.p("export"), a.all, min_score=a.min_score)
+    meta, bad = flow.export(j, a.out or j.p("export"), a.all, min_score=a.min_score, variants=tuple(a.variants))
     print(f"exported {len(meta)} clips to {a.out or j.p('export')} ({len(bad)} failing clips not exported; use --all to include them)")
 
 
@@ -733,8 +793,16 @@ def main(argv=None):
     s.set_defaults(f=cmd_approve)
     s = sp.add_parser("check", help="the model's own review (render, critics, fixes, scorecards) that must pass before the user is asked to approve design/final"), s.add_argument("job"), s.set_defaults(f=cmd_check)
     s = sp.add_parser("design", help="place zooms, pushes, jump cuts, sfx and music per clip (with reasons); --set FILE to rewrite one clip's design")
-    s.add_argument("job"), s.add_argument("clip", type=int, nargs="?"), s.add_argument("--set", metavar="FILE"), s.add_argument("--no-music", action="store_true"), s.add_argument("--music-file")
+    s.add_argument("job"), s.add_argument("clip", type=int, nargs="?"), s.add_argument("--set", metavar="FILE"), s.add_argument("--no-music", action="store_true"), s.add_argument("--music-file"), s.add_argument("--music-title", help="use this library track (title as in `clipper music list`) instead of the top pick")
     s.set_defaults(f=cmd_design)
+    s = sp.add_parser("trends", help="scout the niche: which sounds are working in recent videos (yt-dlp metadata only; nothing is downloaded)")
+    s.add_argument("--niche"), s.add_argument("--urls", nargs="*", help="channel / hashtag / playlist / video URLs on any site yt-dlp reads"), s.add_argument("--days", type=int, default=30)
+    s.add_argument("--per-source", type=int, default=30), s.add_argument("--cookies"), s.add_argument("--out", default="music_trends.json"), s.set_defaults(f=cmd_trends)
+    s = sp.add_parser("music-suggest", help="licensed lookalikes for the trending sounds: closest library track + what to search")
+    s.add_argument("report", nargs="?", default=None), s.add_argument("--top", type=int, default=8), s.set_defaults(f=cmd_music_suggest)
+    s = sp.add_parser("music-swap", help="the platform flagged a track: replace it in every clip that used it and re-export just those")
+    s.add_argument("job"), s.add_argument("--claimed", required=True, help="title of the flagged track, as in plan/`clipper music list`"), s.add_argument("--file"), s.add_argument("--license"), s.add_argument("--source")
+    s.add_argument("--nomusic", action="store_true", help="also write the no-music versions"), s.set_defaults(f=cmd_music_swap)
     s = sp.add_parser("music", help="background-music library: list | beds (generated placeholders) | add FILE --mood ... --license ... --source ...")
     s.add_argument("action", choices=["list", "beds", "add"]), s.add_argument("file", nargs="?"), s.add_argument("--mood", default="calm"), s.add_argument("--bpm", type=int)
     s.add_argument("--license"), s.add_argument("--source"), s.add_argument("--attribution"), s.add_argument("--title"), s.set_defaults(f=cmd_music)
@@ -744,7 +812,7 @@ def main(argv=None):
     s.add_argument("job"), s.add_argument("--draft", action=argparse.BooleanOptionalAction, default=None)
     s.set_defaults(f=cmd_render)
     s = sp.add_parser("export")
-    s.add_argument("job"), s.add_argument("--out"), s.add_argument("--all", action="store_true"), s.add_argument("--min-score", type=int, help="export only clips whose composite score is at least N and that have no blockers (default: no gate)")
+    s.add_argument("job"), s.add_argument("--out"), s.add_argument("--all", action="store_true"), s.add_argument("--variants", choices=["nomusic"], nargs="*", default=[], help="nomusic: also write each clip without the music bed (add the platform's trending sound in the app)"), s.add_argument("--min-score", type=int, help="export only clips whose composite score is at least N and that have no blockers (default: no gate)")
     s.set_defaults(f=cmd_export)
     s = sp.add_parser("monitor", help="low-level: record + detect only (use `watch` for the full automatic workflow)")
     s.add_argument("src"), s.add_argument("--out", default="live-out"), s.add_argument("--channel"), s.add_argument("--chat-file")

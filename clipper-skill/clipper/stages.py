@@ -62,3 +62,13 @@ def require(j, stage):
     miss = [s for s in need if s not in st["approved"]]
     if miss:
         raise SystemExit(f"review mode: step {miss[0]!r} is not approved (or went stale). Show it to the user and run `clipper approve {j.id} {miss[0]}` after they say yes.")
+
+
+def resign(j, note=""):
+    """After a change the USER asked for on already-approved work (a music swap after a copyright flag): re-sign the steps that were approved so they stay
+    approved for the new plan. Only steps that were approved before are touched; nothing new is approved."""
+    st, plan, ap = status(j), jload(j.p("plan.json")), load(j)
+    for s_ in ORDER:
+        if s_ in ap:
+            ap[s_] = {**ap[s_], "sig": _sig(plan, s_), "note": (ap[s_].get("note", "") + f" | re-signed: {note}").strip(" |")}
+    jsave(j.p("approvals.json"), ap)

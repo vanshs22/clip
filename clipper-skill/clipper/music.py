@@ -63,22 +63,74 @@ def make_beds(d=None):
     return out
 
 
-def wanted(clip, profile=""):
+GENRES = {  # genre/mood word in a trending sound's title or tags -> (our mood tags, rough BPM range). A guess from words, not from audio: said so in the output.
+    "phonk": (["energetic", "dark"], (130, 160)), "drift": (["energetic", "dark"], (130, 160)), "drill": (["dark", "energetic"], (135, 150)), "trap": (["energetic", "driven"], (130, 160)),
+    "edm": (["upbeat", "energetic"], (120, 135)), "house": (["upbeat"], (118, 128)), "dubstep": (["energetic"], (140, 150)), "hype": (["energetic", "driven"], (120, 150)),
+    "bass": (["energetic"], (120, 150)), "lofi": (["calm"], (65, 90)), "lo-fi": (["calm"], (65, 90)), "chill": (["calm"], (70, 100)), "ambient": (["calm", "curious"], (60, 90)),
+    "piano": (["emotional", "calm"], (60, 90)), "sad": (["emotional"], (60, 85)), "emotional": (["emotional"], (60, 90)), "cinematic": (["driven", "emotional"], (70, 120)),
+    "epic": (["driven", "energetic"], (90, 140)), "orchestral": (["driven", "emotional"], (80, 130)), "suspense": (["tense"], (70, 100)), "horror": (["tense", "dark"], (60, 100)),
+    "dark": (["dark", "tense"], (70, 110)), "funk": (["upbeat", "funny"], (100, 120)), "funny": (["funny"], (90, 130)), "comedy": (["funny"], (90, 130)), "pop": (["upbeat"], (100, 128)),
+    "acoustic": (["calm", "upbeat"], (80, 110)), "motivational": (["driven", "emotional"], (80, 120)), "rock": (["energetic", "driven"], (110, 150)), "jazz": (["calm", "funny"], (80, 130)),
+}
+
+
+def moods_from(text):
+    """-> (moods ordered by how often a genre word hit, (bpm_lo, bpm_hi) or None) for free text such as 'phonk drift edit' or 'lofi hip hop chill'."""
+    cnt, lo, hi = {}, [], []
+    for w in re.findall(r"[a-z][a-z-]+", (text or "").lower()):
+        if w in GENRES:
+            ms, (a, b) = GENRES[w]
+            for k, m in enumerate(ms):
+                cnt[m] = cnt.get(m, 0) + len(ms) - k
+            lo.append(a)
+            hi.append(b)
+    return [m for m, _ in sorted(cnt.items(), key=lambda x: -x[1])], ((min(lo), max(hi)) if lo else None)
+
+
+def load_trends(path=None):
+    """The scout's report (music_trends.json) or None. CLIPPER_TRENDS overrides the path."""
+    return jload(Path(path or os.environ.get("CLIPPER_TRENDS") or "music_trends.json"), None)
+
+
+def trend_moods(report, top=8):
+    """Moods of the niche's top sounds, weighted by how many videos use each (a list, strongest first)."""
+    cnt = {}
+    for e in (report or {}).get("sounds", [])[:top]:
+        ms, _ = moods_from(f"{e.get('title', '')} {e.get('artist', '')} {' '.join(e.get('tags', []))}")
+        for k, m in enumerate(ms):
+            cnt[m] = cnt.get(m, 0) + e.get("uses", 1) * (len(ms) - k)
+    return [m for m, _ in sorted(cnt.items(), key=lambda x: -x[1])]
+
+
+def search_queries(sound):
+    """For one trending sound: what to search in licensed libraries to find a sounds-like track (free tools you download from under their own terms)."""
+    ms, bpm = moods_from(f"{sound.get('title', '')} {' '.join(sound.get('tags', []))}")
+    g = [w for w in re.findall(r"[a-z][a-z-]+", f"{sound.get('title', '')} {' '.join(sound.get('tags', []))}".lower()) if w in GENRES][:2]
+    q = " ".join(g or ms[:1] or ["background"]) + " instrumental"
+    return {"query": q, "bpm": bpm, "moods": ms, "links": [f"https://pixabay.com/music/search/{q.replace(' ', '%20')}/", "https://mixkit.co/free-stock-music/", "YouTube Studio > Audio library (filter by mood/genre)"]}
+
+
+def wanted(clip, profile="", trend=()):
     j = clip.get("judge") or {}
     ms = list(HOOK_MOODS.get(j.get("hook_type"), [])) + list(PROFILE_MOODS.get(profile, []))
     if (j.get("emotion") or 0) >= 8 and "energetic" not in ms:
         ms.append("energetic")
+    ms += [m for m in trend if m not in ms][:3]  # what is trending in the niche counts, after what THIS clip needs
     return ms or ["calm"]
 
 
-def pick(clip, profile="", cat=None):
-    """Best catalog entry for this clip: most mood overlap (earlier wanted moods weigh more), real tracks before placeholders, ties broken by a stable hash of the
-    clip so two clips of one video do not always get the same song. None when the library is empty."""
-    cat = catalog() if cat is None else cat
-    want = wanted(clip, profile)
-    if not cat:
-        return None
+def rank(clip, profile="", cat=None, trend=(), exclude=()):
+    """Catalog entries best first: most mood overlap (earlier wanted moods weigh more), real tracks before placeholders, ties broken by a stable hash of the clip
+    so two clips of one video do not always get the same song. `exclude`: titles never to use (a claimed track)."""
+    cat = [e for e in (catalog() if cat is None else cat) if e["title"] not in exclude]
+    want = wanted(clip, profile, trend)
+
     def key(e):
         s = sum(len(want) - want.index(m) for m in e["mood"] if m in want)
         return (-s, bool(e.get("placeholder")), digest([e["file"], clip.get("id")]))
-    return sorted(cat, key=key)[0]
+    return sorted(cat, key=key)
+
+
+def pick(clip, profile="", cat=None, trend=(), exclude=()):
+    r = rank(clip, profile, cat, trend, exclude)
+    return r[0] if r else None

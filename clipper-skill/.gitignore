@@ -18,3 +18,5 @@ __pycache__/
 .pytest_cache/
 _ref/
 .venv/
+
+skills/third_party/

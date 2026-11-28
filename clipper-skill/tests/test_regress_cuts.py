@@ -463,3 +463,61 @@ def test_music_library_requires_licence_and_picks_by_mood(tmp_path):
     assert tense["title"] == "bed_tense"
     gaming = MU.pick({"id": 2, "judge": {"hook_type": "action", "emotion": 9}}, "gaming", [{**e, "placeholder": False} if e["title"] == "real" else e for e in cat])
     assert gaming["title"] == "real"                                      # a real track beats a placeholder with the same mood match
+
+
+# ------------------------------------------------------------ niche music scout (metadata only)
+NOW = 1_780_000_000.0
+
+
+def _info(id_, track=None, artist=None, desc="", views=1000, days=3, plat="TikTok", tags=None, uploader="creator"):
+    return {"id": id_, "extractor_key": plat, "track": track, "artist": artist, "description": desc, "view_count": views, "timestamp": NOW - days * 86400,
+            "webpage_url": f"https://x/{id_}", "tags": tags or [], "uploader": uploader}
+
+
+def test_scout_reads_tracks_and_credits_filters_old_and_original_sounds():
+    from clipper import trends as T
+    infos = [_info("a", "Sahara", "Hensonn", views=900_000, tags=["phonk", "gaming"]), _info("b", "Sahara", "Hensonn", views=100_000, plat="YouTube"),
+             _info("c", None, None, desc="great clip\nMusic: Kevin MacLeod - Cipher\nfollow me", views=50_000, plat="YouTube"),
+             _info("d", "original sound - somecreator", "somecreator"), _info("e", "Old Hit", "Someone", days=60), _info("f", None, None, desc="no credits here"),
+             _info("a", "Sahara", "Hensonn", views=900_000)]                                                  # same video twice: counted once
+    r = T.aggregate(infos, 30, now=NOW, niche="gaming")
+    assert r["videos_scanned"] == 6 and r["dropped_old"] == 1 and r["dropped_original_sound"] == 1 and r["dropped_no_music_info"] == 1
+    top, second = r["sounds"][0], r["sounds"][1]
+    assert (top["artist"], top["title"], top["uses"], top["views"]) == ("Hensonn", "Sahara", 2, 1_000_000) and top["platforms"] == ["tiktok", "youtube"] and "phonk" in top["tags"]
+    assert (second["artist"], second["title"]) == ("Kevin MacLeod", "Cipher")
+
+
+def test_scout_reports_gaps_per_source_and_never_downloads_audio():
+    from clipper import trends as T
+    calls = []
+
+    def runner(argv):
+        calls.append(argv)
+        if "blocked" in argv[-1]:
+            return type("R", (), {"stdout": "", "stderr": "ERROR: Sign in to confirm you're not a bot"})()
+        return type("R", (), {"stdout": __import__("json").dumps(_info("z", "Song", "Art", days=1)) + "\n", "stderr": ""})()
+
+    import time as _t
+    old = _t.time
+    _t.time = lambda: NOW
+    try:
+        rep = T.scout("gaming clips", ["https://tiktok.com/@a", "https://blocked.example/c"], 30, 5, runner=runner)
+    finally:
+        _t.time = old
+    assert "auth_required" in rep["gaps"]["https://blocked.example/c"] and rep["sounds"][0]["title"] == "Song"
+    assert all("--skip-download" in c and "-x" not in c and "--extract-audio" not in c for c in calls)
+    assert any(c[-1].startswith("ytsearchdate5:") for c in calls)
+
+
+def test_genre_words_map_to_moods_and_lookalike_queries():
+    from clipper import music as MU
+    ms, bpm = MU.moods_from("Phonk drift edit, bass boosted")
+    assert ms[:2] == ["energetic", "dark"] and bpm[0] >= 120
+    assert MU.moods_from("lofi hip hop chill")[0][0] == "calm" and MU.moods_from("no genre words here") == ([], None)
+    q = MU.search_queries({"title": "Sahara", "tags": ["phonk", "gaming"]})
+    assert q["query"] == "phonk instrumental" and q["links"][0].startswith("https://pixabay.com/music/search/")
+    trend = MU.trend_moods({"sounds": [{"title": "x", "tags": ["phonk"], "uses": 9}, {"title": "y", "tags": ["lofi"], "uses": 1}]})
+    assert trend[0] == "energetic"
+    cat = [{"file": "a", "title": "calm_one", "mood": ["calm"], "license": "L"}, {"file": "b", "title": "hype_one", "mood": ["energetic"], "license": "L"}]
+    assert MU.pick({"id": 1}, "", cat, trend)["title"] == "hype_one"                                  # the niche's trend breaks the tie for a clip with no mood of its own
+    assert MU.pick({"id": 1}, "", cat, trend, exclude={"hype_one"})["title"] == "calm_one"
