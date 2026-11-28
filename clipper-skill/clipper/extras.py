@@ -150,6 +150,30 @@ def sfx_events(clip, hook):
 TIGHT_GAP, TIGHT_KEEP = 0.8, 0.25   # remove a pause longer than this between two words, leaving this much silence
 
 
+def merge_spans(spans):
+    """Sorted, overlap-free copy of [(a, b)] spans."""
+    out = []
+    for a, b in sorted(spans):
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
+def skip_span(words, s, e, a_rel, b_rel):
+    """Clip-relative seconds [a_rel, b_rel] -> a source-time span that starts right after the last word ending before a and ends just before the first word starting
+    after b, so both cuts fall between words. None if it would remove under 1 s or touch the clip's first 2 s."""
+    a, b = s + a_rel, s + b_rel
+    cw = [w for w in words if s - 0.01 <= w["s"] < e - 0.05]
+    before = [w for w in cw if w["e"] <= a + 0.02]
+    after = [w for w in cw if w["s"] >= b - 0.02]
+    if not before or not after or s + 2.0 > before[-1]["e"] and a_rel < 2.0:
+        return None
+    ga, gb = round(before[-1]["e"] + 0.05, 3), round(after[0]["s"] - 0.05, 3)
+    return (ga, gb) if gb - ga >= 1.0 else None
+
+
 def tighten_plan(words, s, e):
     """Dead air inside the clip [s, e]: -> removed [(g0, g1)] in SOURCE time. Each pause longer than TIGHT_GAP between two spoken words loses its middle, so
     both cuts fall in silence (a word is never touched) and TIGHT_KEEP of the pause stays for breathing room. Leading/trailing silence is not handled here."""

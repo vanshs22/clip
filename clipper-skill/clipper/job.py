@@ -169,7 +169,7 @@ def run(j, stop_after="qc", log=print):
 
 EDIT_KEYS = {"captions_trust", "music_entry", "design", "tighten", "sfx", "caption_y", "start_sentences", "end_sentences", "complete", "start_shift", "end_shift", "captions", "caption_scale", "zoom", "layout", "focus_x", "drop", "broll_dir", "no_broll", "music",
              "music_db", "audio", "upscale", "interpolate", "zooms_clear", "zoom_add", "logo", "fade", "regions", "pct", "swap", "filler", "hook", "progress",
-             "caption_edits", "caption_emoji", "caption_emphasis", "layout_proposal", "headline_full", "cold_open", "layout_approve", "layout_reject", "card"}
+             "caption_edits", "caption_emoji", "caption_emphasis", "layout_proposal", "headline_full", "cold_open", "skip", "layout_approve", "layout_reject", "card"}
 
 
 def _music_from(m):
@@ -358,6 +358,18 @@ def edit_clip(j, cid, ops):
     for k in ("layout", "focus_x", "audio", "upscale", "interpolate", "logo", "fade", "pct", "swap", "progress", "card"):
         if k in ops:
             c[k] = ops[k]
+    if "skip" in ops:  # drop a section (clip-relative seconds "A-B", snapped between words): the editor's cut of a rambling stretch; "off" restores
+        if ops["skip"] in ("off", "none", ""):
+            c.pop("skips", None)
+        else:
+            try:
+                a_rel, b_rel = (float(x) for x in str(ops["skip"]).split("-", 1))
+            except ValueError:
+                raise SystemExit("skip: give seconds from the clip start as A-B, e.g. --skip 9-19 (or off)")
+            sp = extras.skip_span(words, c["final_start"], c["final_end"], a_rel, b_rel)
+            if sp is None:
+                raise SystemExit("skip: that range is under 1 s once snapped between words, or touches the opening")
+            c["skips"] = [{"a": x, "b": y} for x, y in extras.merge_spans([(k["a"], k["b"]) for k in c.get("skips") or []] + [sp])]
     if "cold_open" in ops:  # show the payoff beat first, then rewind (a PROPOSAL the user sees in the draft); "off" removes it
         from . import design as D
         if ops["cold_open"] in ("on", "auto"):
@@ -566,7 +578,7 @@ def auto_zoom(c, layout):
     return [{"t": round(t, 2), "dur": 2.0, "amt": 1.12}] if ok else []
 
 
-CARRY = ("captions_trust", "caption", "layout", "regions", "pct", "swap", "filler", "layout_proposal", "headline", "headline_full", "cold_open", "card", "progress", "zoom", "focus_x", "dropped", "broll", "music", "audio", "interpolate", "logo", "fade")
+CARRY = ("captions_trust", "caption", "layout", "regions", "pct", "swap", "filler", "layout_proposal", "headline", "headline_full", "cold_open", "skips", "card", "progress", "zoom", "focus_x", "dropped", "broll", "music", "audio", "interpolate", "logo", "fade")
 
 
 def _select(j, o):

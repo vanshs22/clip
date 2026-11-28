@@ -356,6 +356,11 @@ def attention(x, R_):
         res = AT.review(f, dur, cwords, c["final_start"], c.get("zooms") or [], sfx, c.get("cues") or [], (dur if c.get("headline_full") else 3.0) if hook else 0.0,
                         x.j.p("review", "attention", f"clip_{c['id']:02d}.png"))
         c["attention"] = res["stats"]
+        from . import design as D
+        lr = D.lull_range(c, x.words)
+        if lr:
+            R_.add(c, "minor", "lull", f"{lr[1] - lr[0]:.0f} s of talk with nothing to react to ({lr[0]:.0f}-{lr[1]:.0f} s)", f"no surprise/exclamation/number/zoom between {lr[0]:.0f} s and {lr[1]:.0f} s",
+                   "something to react to at least every ~7 s", f"consider cutting it: edit --skip {lr[0]}-{lr[1]} (check it does not carry the payoff's logic), or add a cut/punch-in", "A short-attention viewer leaves in a lull.", t=lr[0])
         for sev, code, t, prob, fix in res["findings"]:
             R_.add(c, sev, code, prob, f"attention review, t={t:.0f}s, stats {res['stats']}", "something to see or read every 3 s, alive from the first second", fix,
                    "A short-attention viewer leaves the moment nothing changes.", t=t)

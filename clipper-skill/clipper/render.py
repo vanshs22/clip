@@ -266,7 +266,8 @@ def _tightened(src, clip, out_dir, words, cuts):
     """Cut the clip's dead air into an intermediate file (full source resolution, near-lossless, cached) -> (path, clip', words', cuts') for a normal render of
     it, or None when there is nothing worth removing (under 0.4 s). Clip', words' and cuts' are on the new, shorter clock."""
     s, e = clip["final_start"], clip["final_end"]
-    rem = extras.tighten_plan(words, s, e)
+    rem = extras.tighten_plan(words, s, e) if clip.get("tighten") else []
+    rem = extras.merge_spans(rem + [(k["a"], k["b"]) for k in clip.get("skips") or [] if s <= k["a"] < k["b"] <= e])  # skips: sections the editor drops outright
     gone = sum(b - a for a, b in rem)
     if gone < 0.4:
         return None
@@ -284,7 +285,7 @@ def _tightened(src, clip, out_dir, words, cuts):
             note_skipped("tighten", "ffmpeg could not build the tightened intermediate; rendered without jump cuts")
             return None
     new_dur = (e - s) - gone
-    in_clip = [w for w in words if s - 0.01 <= w["s"] < e - 0.05]
+    in_clip = [w for w in words if s - 0.01 <= w["s"] < e - 0.05 and not any(g0 <= w["s"] < g1 for g0, g1 in rem)]  # words inside a skipped section go with it
     w2 = [{**w, "s": fn(w["s"]), "e": fn(w["e"])} for w in in_clip]
     z2 = [{**z, "t": fn(s + z["t"])} for z in clip.get("zooms") or [] if not any(g0 <= s + z["t"] <= g1 for g0, g1 in rem)]
     for k, (g0, g1) in enumerate(rem):  # the classic jump-cut look: every other cut lands on a slightly tighter frame, with a quick ramp so it reads as an edit
@@ -337,7 +338,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
     opts = opts or {}
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    if clip.get("tighten") and probe(src)["audio"]:  # opt-in jump cuts: render from an intermediate without the long pauses, times remapped
+    if (clip.get("tighten") or clip.get("skips")) and probe(src)["audio"]:  # opt-in jump cuts: render from an intermediate without the long pauses, times remapped
         t = _tightened(src, clip, out_dir, words, cuts)
         if t:
             tsrc, clip2, words2, cuts2 = t
@@ -355,7 +356,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
         sty = "none"
     sfile = opts.get("style_file")
     spec = {k: clip.get(k) for k in ("final_start", "final_end", "layout", "zoom", "zooms", "focus_x", "id", "broll", "music", "audio", "upscale", "interpolate",
-                                     "regions", "pct", "swap", "filler", "headline", "headline_full", "cold_open", "cold_flip", "progress", "card", "sfx", "tight_key")}
+                                     "regions", "pct", "swap", "filler", "headline", "headline_full", "cold_open", "cold_flip", "skips", "progress", "card", "sfx", "tight_key")}
     spec.update(style=sty, cap=cap, emoji_v=1, render_rev=RENDER_REV, style_file=sha256_file(sfile) if sfile and Path(sfile).is_file() else None, draft=draft,
                 src=opts.get("src_fp"), logo=opts.get("logo"), fade=opts.get("fade"), platform=opts.get("platform"), cap_v=2, quality=opts.get("quality"), intro=opts.get("intro"), outro=opts.get("outro"),
                 reliable_spk=bool((spk or {}).get("reliable")))

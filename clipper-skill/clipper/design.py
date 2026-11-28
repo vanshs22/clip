@@ -56,6 +56,26 @@ def cold_open_range(clip, words, peak=None):
     return {"a": round(a, 3), "b": round(min(b, a + COLD_MAX), 3)} if b - a >= COLD_MIN else None
 
 
+LULL_MIN = 7.0   # s of talk with nothing to react to
+
+
+def lull_range(clip, words):
+    """The longest stretch (>= LULL_MIN s, clip-relative, trimmed 0.5 s each side, never in the first 4 s or last 5 s) where nothing is said that a viewer reacts to:
+    no surprise word, exclamation, question, number or power word, and no zoom. -> (a_rel, b_rel) or None. A SUGGESTION only: the stretch may carry the logic the payoff needs."""
+    s, e = clip["final_start"], clip["final_end"]
+    d = e - s
+    cw = [w for w in words if s - 0.01 <= w["s"] < e - 0.05]
+    hot = [w["s"] - s for w in cw if SURPRISE.search(w["w"]) or POWER.match(w["w"].strip(".,!?")) or re.search(r"[!?]", w["w"])]
+    hot += [z["t"] for z in clip.get("zooms") or []]
+    pts = [0.0] + sorted(t for t in hot) + [d]
+    best = None
+    for x, y in zip(pts, pts[1:]):
+        a, b = max(x + 1.2, 4.0), min(y - 1.2, d - 5.0)
+        if b - a >= LULL_MIN and (best is None or b - a > best[1] - best[0]):
+            best = (round(a + 0.5, 1), round(b - 0.5, 1))
+    return best
+
+
 def propose(clip, words, profile="", cuts=(), cat=None, music_ok=True, trend=(), music_title=None):
     """-> the design dict (zooms, sfx, tighten, music, why). `words`: the full transcript; `cuts`: source scene cuts (not used for placement here, the renderer drops zooms near a cut)."""
     s, e = clip["final_start"], clip["final_end"]

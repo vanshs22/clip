@@ -915,3 +915,36 @@ def test_tightening_keeps_the_cold_open_on_the_new_clock():
     t = R._tightened(str(v), {"id": 1, "final_start": s, "final_end": e, "cold_open": {"a": 12.0, "b": 14.0}, "zooms": []}, d, ws, [])
     if t:  # a 3 s pause is removed, so the teaser moves earlier by about that much
         assert t[1]["cold_open"] and t[1]["cold_open"]["a"] < 12.0 - 0.5
+
+
+def test_skip_span_snaps_between_words_and_protects_the_opening():
+    from clipper import extras
+    ws = words(["one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen."])
+    s, e = ws[0]["s"], ws[-1]["e"] + .3
+    sp = extras.skip_span(ws, s, e, 3.0, 6.0)
+    assert sp and sp[1] - sp[0] >= 1.0
+    assert not any(w["s"] < sp[0] < w["e"] or w["s"] < sp[1] < w["e"] for w in ws)  # no cut inside a word
+    assert extras.skip_span(ws, s, e, 0.5, 1.3) is None
+    assert extras.merge_spans([(5, 6), (1, 2), (1.5, 3)]) == [(1, 3), (5, 6)]
+
+
+def test_skip_shortens_the_render_and_drops_the_words(tmp_path):
+    from clipper import render as R
+    from tests.synth import make_video
+    v = tmp_path / "v.mp4"
+    make_video(v, dur=14, size="320x568", a_windows=[(0, 14)])
+    ws = words(["one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen."])
+    from clipper import extras
+    sp = extras.skip_span(ws, 0.0, 13.0, 2.5, 5.0)
+    t = R._tightened(str(v), {"id": 1, "final_start": 0.0, "final_end": 13.0, "skips": [{"a": sp[0], "b": sp[1]}], "zooms": []}, tmp_path, ws, [])
+    assert t, "skip should build an intermediate"
+    assert abs(t[1]["final_end"] - (13.0 - (sp[1] - sp[0]))) < 0.05 and len(t[2]) < len(ws)
+
+
+def test_lull_range_finds_the_long_stretch_with_nothing_to_react_to():
+    from clipper import design
+    ws = words(["Wait what is that over there?", ("we just drive along and talk about the road for a while and keep on driving along it", 0.5), "and the road goes on for a long while with nothing at all", "Oh no it exploded!"])
+    s, e = ws[0]["s"], ws[-1]["e"] + .3
+    r = design.lull_range({"final_start": s, "final_end": e, "zooms": []}, ws)
+    assert r and r[1] - r[0] >= design.LULL_MIN - 1 and r[0] >= 4.0
+    assert design.lull_range({"final_start": s, "final_end": e, "zooms": [{"t": t} for t in range(4, int(e - s) - 4, 3)]}, ws) is None
