@@ -100,7 +100,7 @@ def crop_expr(shots, cuts_rel):
 
 def zoom_expr(base, zooms):
     """Scale factor over time: `base` plus an eased punch-in (0.3 s ramps) for each motivated zoom."""
-    return str(base) + "".join(f"+{z['amt'] - 1:.3f}*max(0,min(1,min((t-{z['t']:.2f})/0.3,({z['t'] + z['dur']:.2f}-t)/0.3)))" for z in zooms)
+    return str(base) + "".join(f"+{z['amt'] - 1:.3f}*max(0,min(1,min((t-{z['t']:.2f})/{z.get('ramp', 0.3):.2f},({z['t'] + z['dur']:.2f}-t)/{z.get('ramp', 0.3):.2f})))" for z in zooms)
 
 
 def vfilter(info, layout, fx, ass, zoom, w=W, h=H, zooms=(), sharp=False, split=None, broll=(), first_extra=1, logo=None, fade=None, lay=None, emojis=(), first_emoji=0, pip=None):
@@ -207,7 +207,8 @@ def afilter(has_audio, clean, music_idx, music_db, dur=None, sfx=()):
         src, voice = "[vm]", ""
     if music_idx is None:
         return f"{pre}{src}{voice}loudnorm=I=-14:TP=-1.5:LRA=11{edge}[a]"
-    return (f"{pre}{src}{voice}asplit[v1][v2];[{music_idx}:a]volume={music_db}dB[m];[m][v2]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[d];"
+    fade = f",afade=t=in:st=0:d=0.8" + (f",afade=t=out:st={max(0.0, dur - 1.4):.3f}:d=1.4" if dur and dur > 4 else "")  # a bed that starts or stops dead is the tell of a cheap edit
+    return (f"{pre}{src}{voice}asplit[v1][v2];[{music_idx}:a]volume={music_db}dB{fade}[m];[m][v2]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[d];"
             f"[v1][d]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11{edge}[a]")
 
 
@@ -284,6 +285,11 @@ def _tightened(src, clip, out_dir, words, cuts):
     in_clip = [w for w in words if s - 0.01 <= w["s"] < e - 0.05]
     w2 = [{**w, "s": fn(w["s"]), "e": fn(w["e"])} for w in in_clip]
     z2 = [{**z, "t": fn(s + z["t"])} for z in clip.get("zooms") or [] if not any(g0 <= s + z["t"] <= g1 for g0, g1 in rem)]
+    for k, (g0, g1) in enumerate(rem):  # the classic jump-cut look: every other cut lands on a slightly tighter frame, with a quick ramp so it reads as an edit
+        t = fn(g0)
+        if k % 2 == 0 and not any(abs(t - z["t"]) < 1.5 for z in z2):
+            z2.append({"t": round(t, 2), "kind": "zoom", "amt": 1.08, "dur": 1.8, "ramp": 0.12})
+    z2.sort(key=lambda z: z["t"])
     c2 = {**clip, "tighten": False, "final_start": 0.0, "final_end": round(new_dur, 3), "zooms": z2, "tight_key": digest(rem), "focus_auto": None, "tightened_s": round(gone, 2)}
     return str(tmp), c2, w2, [round(fn(c), 3) for c in cuts if s < c < e and not any(g0 <= c <= g1 for g0, g1 in rem)]
 

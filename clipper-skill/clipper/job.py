@@ -11,7 +11,7 @@ ART = {"ingest": "source.json", "transcribe": "transcript.json", "signals": "sig
        "select": "plan.json", "speakers": "speakers.json", "render": "render.json", "qc": "report.json"}
 DEFAULTS = {"clips": 10, "profile": "auto", "style": "auto", "model": "balanced", "chat": None, "cookies": None,
             "transcript": None, "fast": False, "chat_full": False, "draft": False, "upscale": "auto", "speakers": "auto",
-            "quality": "normal", "live_events": None, "style_file": None, "logo": None, "fade": False, "platform": "universal"}
+            "quality": "normal", "live_events": None, "style_file": None, "logo": None, "fade": False, "platform": "universal", "review": False}
 # which options each stage's result depends on. Upstream stages are chained in automatically, so e.g. `clips` (select) invalidates
 # select/speakers?/render/qc but never ingest/transcribe/signals/candidates; `style` is only consulted at render time.
 STAGE_OPTS = {
@@ -167,7 +167,7 @@ def run(j, stop_after="qc", log=print):
     return next_step(j)
 
 
-EDIT_KEYS = {"tighten", "sfx", "caption_y", "start_sentences", "end_sentences", "complete", "start_shift", "end_shift", "captions", "caption_scale", "zoom", "layout", "focus_x", "drop", "broll_dir", "no_broll", "music",
+EDIT_KEYS = {"design", "tighten", "sfx", "caption_y", "start_sentences", "end_sentences", "complete", "start_shift", "end_shift", "captions", "caption_scale", "zoom", "layout", "focus_x", "drop", "broll_dir", "no_broll", "music",
              "music_db", "audio", "upscale", "interpolate", "zooms_clear", "zoom_add", "logo", "fade", "regions", "pct", "swap", "filler", "hook", "progress",
              "caption_edits", "caption_emoji", "caption_emphasis", "layout_proposal", "layout_approve", "layout_reject", "card"}
 
@@ -210,6 +210,21 @@ def edit_clip(j, cid, ops):
     for k, ck in (("caption_emoji", "emoji"), ("caption_emphasis", "emphasis")):
         if k in ops:
             c["caption"][ck] = ops[k]
+    if ops.get("design") is not None:  # {"zooms": [...], "sfx": bool, "tighten": bool, "music": catalog entry | None | "off"}
+        from . import design as D
+        dz = ops["design"]
+        clean, errs = D.validate(dz, c["final_end"] - c["final_start"])
+        if errs:
+            raise SystemExit("design rejected, nothing applied:\n  " + "\n  ".join(errs))
+        c["zooms"], c["sfx"] = clean["zooms"], clean.get("sfx", True)
+        if "tighten" in clean:
+            c["tighten"] = clean["tighten"]
+        if "music" in dz:
+            from . import music as MU
+            m = dz["music"]
+            f = (Path(m["file"]) if Path(m["file"]).is_absolute() else MU.home() / m["file"]) if isinstance(m, dict) else None
+            c["music"] = {"file": str(f), "db": -20.0, **{k: m.get(k) for k in ("title", "license", "source", "attribution", "placeholder")}} if f else None
+        c["design"] = {"why": dz.get("why", []), "by": dz.get("by", "rules")}
     if "tighten" in ops:  # remove pauses over 0.8 s inside the clip (jump cuts); opt-in
         c["tighten"] = ops["tighten"] == "on"
     if "sfx" in ops:  # synthesised pop at the headline + whoosh before each punch-in (opt-in)

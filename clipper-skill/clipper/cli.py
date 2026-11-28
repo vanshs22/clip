@@ -37,11 +37,11 @@ def load_config():
 
 from .platforms import CHOICES as PLATFORM_CHOICES
 COMMON = ("clips", "profile", "style", "model", "chat", "cookies", "transcript", "draft", "upscale", "speakers",
-          "quality", "style_file", "logo", "fade", "fast", "chat_full", "platform")
+          "quality", "style_file", "logo", "fade", "fast", "chat_full", "platform", "review")
 
 
 def opts_of(a):
-    return {k: getattr(a, k, None) for k in COMMON if getattr(a, k, None) is not None and not (k in ("draft", "fade", "fast", "chat_full") and getattr(a, k) is False)}
+    return {k: getattr(a, k, None) for k in COMMON if getattr(a, k, None) is not None and not (k in ("draft", "fade", "fast", "chat_full", "review") and getattr(a, k) is False)}
 
 
 def get(a):
@@ -159,6 +159,12 @@ def cmd_captions(a):
     c = next((c for c in plan["clips"] if c["id"] == a.clip), None)
     if c is None:
         sys.exit(f"no such clip {a.clip}")
+    if a.preview_styles is not None:  # the user picks a look from THEIR clip: one sheet, several styles, numbered
+        from . import stylepreview
+        out = a.preview_styles or str(j.p("preview", f"styles_clip_{a.clip}.png"))
+        png, shown = stylepreview.sheet(j, c, words, out, a.styles.split(",") if a.styles else None)
+        print(f"{png}\nstyles shown, in order: {shown}\nOpen the image, show it to the user, and ask which one. Then: clipper edit {j.id} {a.clip} --captions NAME")
+        return
     ops = {}
     if a.set:
         f = Path(a.set)
@@ -311,6 +317,101 @@ def cmd_score(a):
     from . import scorecard
     for k in scorecard.compute(get(a)):
         print(f"clip {k['clip']:>2} {k['gate'].upper():12} composite={k['composite']} groups={k['groups']}" + (f" NOT ASSESSED: {k['not_assessed']}" if k["not_assessed"] else "") + (f"\n        BLOCKERS: {k['blockers']}" if k["blockers"] else ""))
+
+
+def cmd_report(a):
+    """Step 1 of the review: every selected clip with its virality estimate, quality and why. `advance` clips are the ones worth moving forward."""
+    from . import virality
+    j = get(a)
+    plan = jload(j.p("plan.json"))
+    if not plan:
+        sys.exit("no plan yet: judge the candidates first (clipper judge JOB)")
+    rows = virality.rank(plan["clips"], a.min_virality)
+    by = {c["id"]: c for c in plan["clips"]}
+    print(f"virality is an ESTIMATE (judge 55%, evidence 20%, audience 10%, completeness 15%); advance = score >= {a.min_virality}, judged, no boundary defect\n")
+    for r in rows:
+        c = by[r["id"]]
+        print(f"{'ADVANCE' if r['advance'] else 'hold   '} clip {r['id']:>2}  virality {r['virality']:>3}  {hms(r['start'])}-{hms(r['end'])} ({r['end'] - r['start']:.0f}s)  {r['title'][:70]}")
+        print(f"          hook: {(c.get('hook_text') or '')[:60]!r}  boundary_quality={c.get('boundary_quality')} issues={c.get('issues') or 'none'} edges={c.get('edge_flags') or 'ok'}")
+        print(f"          parts={r['parts']}" + (f"  why: {'; '.join(r['why'])}" if r["why"] else "") + (f"  BLOCKED BY: {r['blocked_by']}" if r["blocked_by"] else ""))
+        print(f"          \"{c['text'][:160]}\"")
+    print(f"\nShow the user the table (and draft previews: clipper render {j.id} --draft). When they pick: clipper approve {j.id} clips --ids {','.join(str(r['id']) for r in rows if r['advance'])}")
+
+
+def cmd_stage(a):
+    from . import stages
+    j = get(a)
+    st = stages.status(j)
+    how = {"clips": f"clipper report {j.id}  -> user picks clips -> clipper approve {j.id} clips --ids ...",
+           "design": f"clipper design {j.id}  -> clipper render {j.id} --draft -> clipper check {j.id} -> show the user -> clipper approve {j.id} design",
+           "captions": f"clipper captions {j.id} N --preview-styles OUT.png  -> user picks -> clipper edit {j.id} N --captions NAME -> clipper approve {j.id} captions",
+           "final": f"clipper render {j.id} -> clipper check {j.id} (open the sheets) -> show the user -> clipper approve {j.id} final -> clipper export {j.id}",
+           "done": f"all approved: clipper export {j.id}"}[st["stage"]]
+    print(json.dumps({"job": j.id, **st, "how": how}, indent=1))
+
+
+def cmd_approve(a):
+    """Record the user's yes for ONE step. Only run this after they said yes in this conversation."""
+    from . import stages, virality
+    j = get(a)
+    if a.step == "clips":
+        plan = jload(j.p("plan.json"))
+        ids = {int(x) for x in a.ids.split(",")} if a.ids else {r["id"] for r in virality.rank(plan["clips"], a.min_virality) if r["advance"]}
+        known = {c["id"] for c in plan["clips"]}
+        if not ids or ids - known:
+            sys.exit(f"--ids must be clip ids from the plan ({sorted(known)}); got {sorted(ids)}")
+        for c in plan["clips"]:
+            if c["id"] not in ids and not c.get("dropped"):
+                J.edit_clip(j, c["id"], {"drop": True})
+        print(f"kept clips {sorted(ids)}; the rest are dropped")
+    st = stages.approve(j, a.step, a.note or "", a.override_check)
+    print(json.dumps(st, indent=1))
+
+
+def cmd_check(a):
+    """The model reviews its own work before the user is asked: render, critics, fixes, scorecards; records pass/fail for the current clips."""
+    from . import flow
+    j = get(a)
+    rec = flow.check(j)
+    print(json.dumps({"passed": rec["passed"], "vision": rec["vision"], "next": rec["next"], "clips": [{k: c[k] for k in ("clip", "gate", "composite", "blockers", "not_assessed")} for c in rec["clips"]]}, indent=1))
+
+
+def cmd_design(a):
+    """Place zooms, pushes, jump cuts, sound effects and background music per clip (rules; every choice has a reason). --set FILE lets the model rewrite one clip's design."""
+    from . import design as D, music as MU
+    j = get(a)
+    plan, words = jload(j.p("plan.json")), jload(j.p("transcript.json"))["words"]
+    cat = [] if a.no_music else MU.catalog()
+    cuts = (jload(j.p("signals.json")) or {}).get("cuts", [])
+    for c in plan["clips"]:
+        if c.get("dropped") or (a.clip and c["id"] != a.clip):
+            continue
+        if a.set:
+            dz = json.loads(Path(a.set).read_text())
+            dz["by"] = "model"
+        else:
+            dz = D.propose(c, words, plan.get("profile", ""), cuts, cat, not a.no_music)
+            if a.music_file:
+                dz["music"] = {"file": str(Path(a.music_file).resolve()), "title": Path(a.music_file).stem, "license": "user-supplied", "source": "user"}
+        J.edit_clip(j, c["id"], {"design": {**dz, "music": dz.get("music") if "music" in dz else None} if (a.no_music or "music" in dz) else {k: v for k, v in dz.items() if k != "music"}})
+        print(f"clip {c['id']}: zooms={[(z['t'], z['kind']) for z in dz.get('zooms', [])]} sfx={dz.get('sfx')} tighten={dz.get('tighten')} music={(dz.get('music') or {}).get('title')}")
+        for w in dz.get("why", []):
+            print(f"   - {w}")
+    print(f"\nNext: clipper render {j.id} --draft   (look at it), then clipper check {j.id}, show the user, clipper approve {j.id} design")
+
+
+def cmd_music(a):
+    from . import music as MU
+    if a.action == "beds":
+        print(f"{len(MU.make_beds())} placeholder beds in {MU.home()} (generated, CC0; replace with real tracks)")
+    elif a.action == "add":
+        e = MU.add(a.file, a.mood.split(","), a.bpm, a.license or "", a.source or "", a.attribution or "", a.title)
+        print(json.dumps(e, indent=1))
+    else:
+        for e in MU.catalog():
+            print(f"{e['title'][:34]:34} {','.join(e['mood']):22} bpm={e.get('bpm')} {e['license'][:40]}" + ("  [placeholder]" if e.get("placeholder") else "") + (f"  ATTRIBUTION: {e['attribution']}" if e.get("attribution") else ""))
+        if not MU.catalog():
+            print(f"library {MU.home()} is empty: clipper music beds | clipper music add FILE --mood upbeat --license '...' --source URL")
 
 
 def cmd_render(a):
@@ -551,7 +652,7 @@ def add_common(s):
     s.add_argument("--profile", choices=PROFILE_CHOICES, help="default: auto-detected from the content")
     s.add_argument("--style", choices=STYLE_CHOICES), s.add_argument("--style-file", help="JSON overrides for --style custom")
     s.add_argument("--model", help="light|balanced|quality|<whisper model>"), s.add_argument("--quality", choices=["draft", "normal", "high"])
-    s.add_argument("--chat"), s.add_argument("--cookies"), s.add_argument("--transcript"), s.add_argument("--logo"), s.add_argument("--fade", action="store_true"), s.add_argument("--platform", choices=PLATFORM_CHOICES, help="caption safe zone + length warning: universal (default) | tiktok | shorts | reels | none")
+    s.add_argument("--chat"), s.add_argument("--cookies"), s.add_argument("--transcript"), s.add_argument("--logo"), s.add_argument("--fade", action="store_true"), s.add_argument("--review", action="store_true", help="REVIEW MODE: the user approves clips, design, captions and the final video in order; nothing is exported before that"), s.add_argument("--platform", choices=PLATFORM_CHOICES, help="caption safe zone + length warning: universal (default) | tiktok | shorts | reels | none")
     s.add_argument("--draft", action="store_true"), s.add_argument("--speakers", choices=["auto", "off"])
     s.add_argument("--upscale", choices=["auto", "ai", "off"], help="auto: lanczos+sharpen (default). ai: Real-ESRGAN, opt-in, LOOK at a frame: the default model cartoonises faces")
     s.add_argument("--fast", action="store_true", help="long sources (>15 min): transcribe only the windows loudness/chat/motion point at (about 3x --clips windows) instead of everything")
@@ -573,6 +674,8 @@ def main(argv=None):
     s = sp.add_parser("captions", help="show a clip's captions / apply the model's edits (fix text, emphasis words, emoji)")
     s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--set", metavar="FILE"), s.add_argument("--clear", action="store_true")
     s.add_argument("--emoji", choices=["on", "off"]), s.add_argument("--emphasis", choices=["on", "off"])
+    s.add_argument("--preview-styles", nargs="?", const="", metavar="OUT.png", help="one numbered sheet of caption styles on THIS clip's frame, for the user to choose from")
+    s.add_argument("--styles", help="comma-separated style names for the sheet (default: the clip's auto pick + 7 popular ones)")
     s.set_defaults(f=cmd_captions)
     s = sp.add_parser("layout", help="layout for one clip, USER-approved: grid frame -> --propose (preview image) -> --approve")
     s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--propose", choices=LAYOUT_CHOICES), s.add_argument("--approve", action="store_true"), s.add_argument("--reject", action="store_true")
@@ -621,6 +724,20 @@ def main(argv=None):
     s.add_argument("--filler", help="looping video for --layout filler (your own footage)"), s.add_argument("--card", help="text on the story-card layouts (default: the judge's hook_text or the title)")
     s.add_argument("--hook", nargs="?", const="auto", help="headline box for the first 3 s; no value = the clip title"), s.add_argument("--progress", action="store_true", help="progress bar along the bottom")
     s.set_defaults(f=cmd_edit)
+    s = sp.add_parser("report", help="step 1 of review mode: clips with virality estimate, quality, reasons")
+    s.add_argument("job"), s.add_argument("--min-virality", type=int, default=65), s.set_defaults(f=cmd_report)
+    s = sp.add_parser("stage", help="review mode: which step needs the user's approval next"), s.add_argument("job"), s.set_defaults(f=cmd_stage)
+    s = sp.add_parser("approve", help="record the user's yes for ONE step (clips | design | captions | final); only after they said yes")
+    s.add_argument("job"), s.add_argument("step", choices=["clips", "design", "captions", "final"]), s.add_argument("--ids", help="clips only: comma-separated clip ids to keep (default: those that advance)")
+    s.add_argument("--min-virality", type=int, default=65), s.add_argument("--note"), s.add_argument("--override-check", action="store_true", help="approve although the self-check did not pass (the user was told why)")
+    s.set_defaults(f=cmd_approve)
+    s = sp.add_parser("check", help="the model's own review (render, critics, fixes, scorecards) that must pass before the user is asked to approve design/final"), s.add_argument("job"), s.set_defaults(f=cmd_check)
+    s = sp.add_parser("design", help="place zooms, pushes, jump cuts, sfx and music per clip (with reasons); --set FILE to rewrite one clip's design")
+    s.add_argument("job"), s.add_argument("clip", type=int, nargs="?"), s.add_argument("--set", metavar="FILE"), s.add_argument("--no-music", action="store_true"), s.add_argument("--music-file")
+    s.set_defaults(f=cmd_design)
+    s = sp.add_parser("music", help="background-music library: list | beds (generated placeholders) | add FILE --mood ... --license ... --source ...")
+    s.add_argument("action", choices=["list", "beds", "add"]), s.add_argument("file", nargs="?"), s.add_argument("--mood", default="calm"), s.add_argument("--bpm", type=int)
+    s.add_argument("--license"), s.add_argument("--source"), s.add_argument("--attribution"), s.add_argument("--title"), s.set_defaults(f=cmd_music)
     s = sp.add_parser("score", help="composite score per clip (retention, cut/ending, captions/framing, audio, moment); writes scorecards/")
     s.add_argument("job"), s.set_defaults(f=cmd_score)
     s = sp.add_parser("render")

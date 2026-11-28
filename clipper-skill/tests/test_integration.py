@@ -571,3 +571,53 @@ def test_tighten_cuts_long_pauses_and_captions_follow_the_new_clock(spoken, tmp_
     assert 1.5 < gone < 2.6, gone                                   # the 2.5 s pause lost all but 0.25 s of itself
     assert (probe(tight)["width"], probe(tight)["height"]) == (1080, 1920)
     assert not R.qc(tight, {**base, "tighten": True})[0]
+
+
+# --------------------------------------------------------------------------- review workflow end to end -----------------------------------------------
+def test_review_flow_design_music_check_and_gated_export(spoken, tmp_path, ff, monkeypatch):
+    import argparse, json
+    from clipper import cli, flow, music as MU, stages
+    monkeypatch.setenv("CLIPPER_MUSIC_DIR", str(tmp_path / "lib"))
+    assert MU.make_beds()
+    d, v, ws = spoken
+    j = J.create(str(v), tmp_path / "jobs", clips=2, transcript=str(d / "w.json"), profile="podcast", speakers="off", quality="draft", review=True)
+    J.run(j, "select", log=lambda *_: None)
+    flow.finish(j, None, False, log=lambda *_: None)                       # review mode: renders, never exports
+    assert not (j.dir / "export").exists() or not list((j.dir / "export").glob("*.mp4"))
+    with pytest.raises(SystemExit, match="not approved"):
+        flow.export(j, tmp_path / "out")                                   # export is gated on all four approvals
+    plan = util.jload(j.p("plan.json"))
+    ids = [c["id"] for c in plan["clips"]]
+    ns = lambda **k: argparse.Namespace(job=j.id, **k)
+    monkeypatch.setattr(cli, "ROOT", str(tmp_path / "jobs"))
+    cli.cmd_report(ns(min_virality=0))
+    cli.cmd_approve(ns(step="clips", ids=str(ids[0]), min_virality=0, note="", override_check=False))
+    plan = util.jload(j.p("plan.json"))
+    assert [c["id"] for c in plan["clips"] if not c.get("dropped")] == [ids[0]]
+    cli.cmd_design(ns(clip=None, set=None, no_music=False, music_file=None))
+    c = util.jload(j.p("plan.json"))["clips"][0]
+    assert c["music"] and c["music"]["title"].startswith("bed_") and c["sfx"] is True and c["design"]["why"]
+    J.run(j, "qc", log=lambda *_: None)
+    assert [x for x in util.jload(j.p("report.json"))["clips"]][0]["pass"]
+    rec = flow.check(j, log=lambda *_: None)
+    assert rec["vision"] == "pending" and not rec["passed"]               # nobody has LOOKED yet: the check cannot pass
+    with pytest.raises(SystemExit, match="self-check has not passed"):
+        stages.approve(j, "design")
+    from clipper import critics as C
+    C.vision_unavailable(j, "test: no image viewer")
+    assert flow.check(j, log=lambda *_: None)["vision"] == "unavailable"
+
+
+def test_caption_style_sheet_is_made_from_the_real_clip(spoken, tmp_path, ff):
+    import argparse
+    from PIL import Image
+    from clipper import cli
+    d, v, ws = spoken
+    j = J.create(str(v), tmp_path / "jobs", clips=1, transcript=str(d / "w.json"), profile="podcast", speakers="off", quality="draft")
+    J.run(j, "select", log=lambda *_: None)
+    c = util.jload(j.p("plan.json"))["clips"][0]
+    from clipper import stylepreview
+    png, shown = stylepreview.sheet(j, c, ws, str(tmp_path / "sheet.png"), ["hormozi", "mrbeast", "karaoke"])
+    img = Image.open(png)
+    assert len(shown) >= 3 and img.size[0] >= 270 * 3 and img.size[1] >= 480
+    assert len(set(img.convert("L").resize((64, 64)).getdata())) > 20, "sheet must contain real picture content, not a blank canvas"

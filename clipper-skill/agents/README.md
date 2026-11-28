@@ -34,3 +34,6 @@ Composite = 0.30 retention + 0.25 cut/ending + 0.15 captions/framing + 0.15 audi
 
 ## Never
 Loosen a gate to get a pass. Write "looks good" about frames you did not open. Apply a layout the user did not approve. Publish anything.
+
+## Review mode (what the user sees)
+`clipper run ... --review`: four approvals in order (`clips`, `design`, `captions`, `final`), each tied to the plan it was given for (change the clips and later approvals go stale). `design` and `final` need `clipper check` to have passed for the current plan: automatic critics clean, composite >= 80 per clip, and the vision step either performed (contact sheets opened) or recorded as unavailable. `clipper stage JOB` says what is next. The orchestrator asks; only the user's yes is recorded.

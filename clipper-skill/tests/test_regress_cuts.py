@@ -1,6 +1,7 @@
 """Regression tests for cut quality and moment finding (plan phase 0/1). Pure logic: no ffmpeg, no models, no network.
 Each test pins one bug found by reading the code; they failed before the fix."""
 import numpy as np
+import pytest
 from clipper import boundaries as B, edges, live, score, signals as S
 from tests.synth import words
 
@@ -385,3 +386,80 @@ def test_weights_override_changes_only_known_profiles_and_signals(tmp_path):
         assert score.PROFILES["irl"] == old["irl"] and "nope" not in score.PROFILES
     finally:
         score.PROFILES.update(old)
+
+
+# ------------------------------------------------------------ review workflow: virality, approvals, design, music
+def test_virality_ranks_judged_strong_clips_and_blocks_weak_or_unjudged():
+    from clipper import virality as V
+    strong = {"id": 1, "final_start": 0, "final_end": 30, "judge": {"hook": 9, "payoff": 9, "emotion": 8, "value": 7, "shareability": 8, "end_ok": True}, "evidence": 6, "boundary_quality": 1.0, "signals": {"chat": .9}}
+    weak_hook = {**strong, "id": 2, "judge": {**strong["judge"], "hook": 3}}
+    unjudged = {"id": 3, "final_start": 0, "final_end": 30, "score": 0.95, "evidence": 8, "boundary_quality": 1.0}
+    cut_off = {**strong, "id": 4, "issues": ["ends_mid_sentence"]}
+    rows = {r["id"]: r for r in V.rank([strong, weak_hook, unjudged, cut_off])}
+    assert rows[1]["virality"] >= 80 and rows[1]["advance"]
+    assert rows[2]["virality"] < rows[1]["virality"] and any("weak hook" in w for w in rows[2]["why"])
+    assert rows[3]["virality"] <= 60 and not rows[3]["advance"]            # the local score alone never advances a clip
+    assert not rows[4]["advance"] and rows[4]["blocked_by"] == ["ends_mid_sentence"]
+
+
+def _review_job(tmp_path, clips):
+    import json
+    d = tmp_path / "rj"
+    d.mkdir()
+    (d / "plan.json").write_text(json.dumps({"clips": clips}))
+    return type("J", (), {"id": "rj", "p": lambda self, *a: d.joinpath(*a), "opts": {"review": True}})()
+
+
+def test_approvals_must_go_in_order_and_go_stale_when_the_plan_changes(tmp_path):
+    import json
+    from clipper import stages as ST
+    clips = [{"id": 1, "final_start": 0, "final_end": 30}, {"id": 2, "final_start": 40, "final_end": 70}]
+    j = _review_job(tmp_path, clips)
+    assert ST.status(j)["stage"] == "clips"
+    with pytest.raises(SystemExit, match="next step to approve is 'clips'"):
+        ST.approve(j, "captions")
+    ST.approve(j, "clips")
+    with pytest.raises(SystemExit, match="self-check has not passed"):
+        ST.approve(j, "design")
+    plan = json.loads(j.p("plan.json").read_text())
+    from clipper.util import digest
+    j.p("checks.json").write_text(json.dumps({"passed": True, "plan_sig": digest(plan["clips"])}))
+    st = ST.approve(j, "design")
+    assert st["approved"] == ["clips", "design"] and st["stage"] == "captions"
+    plan["clips"][0]["final_end"] = 33.0                                   # the clips changed after the user approved them
+    j.p("plan.json").write_text(json.dumps(plan))
+    st = ST.status(j)
+    assert st["approved"] == [] and st["stage"] == "clips" and "clips" in st["stale"]
+    with pytest.raises(SystemExit, match="not approved"):
+        ST.require(j, "done")
+
+
+def test_design_places_a_push_on_the_payoff_zooms_on_new_thoughts_and_stays_sparing():
+    from clipper import design as D
+    ws = words(["Here is the setup of the whole story.", ("Then a second thought arrives after a pause.", 0.9), ("And a third one follows later on.", 0.8), "So that is the payoff nobody expected."], pause=0.7)
+    s, e = ws[0]["s"], ws[-1]["e"] + 0.3
+    out = D.propose({"id": 1, "final_start": s, "final_end": e}, ws, "gaming", cat=[])
+    kinds = [z["kind"] for z in out["zooms"]]
+    assert kinds.count("push") == 1 and out["zooms"][-1]["kind"] == "push" and len(out["zooms"]) <= D.MAX_EVENTS
+    assert all(z["t"] >= D.FIRST_FREE for z in out["zooms"]) and out["music"] is None
+    clean, errs = D.validate({"zooms": [{"kind": "push", "t": 0.2}, {"kind": "spin", "t": 5}, {"kind": "zoom", "t": 12}]}, 20)
+    assert len(errs) == 2 and [z["t"] for z in clean["zooms"]] == [12.0]
+
+
+def test_music_library_requires_licence_and_picks_by_mood(tmp_path):
+    from clipper import music as MU
+    d = tmp_path / "lib"
+    beds = MU.make_beds(d)
+    assert {b["title"] for b in beds} == {"bed_calm", "bed_upbeat", "bed_tense"}
+    src = d / "bed_calm.wav"
+    with pytest.raises(SystemExit):
+        MU.add(src, ["calm"], license="", source="x", d=d)                 # untracked tracks are refused
+    with pytest.raises(SystemExit):
+        MU.add(src, ["not-a-mood"], license="L", source="x", d=d)
+    real = MU.add(src, ["energetic"], 128, "Pixabay Content License", "https://pixabay.com/music/", d=tmp_path / "lib2", title="real")
+    assert real["duration"] > 30
+    cat = MU.catalog(d) + MU.catalog(tmp_path / "lib2")
+    tense = MU.pick({"id": 1, "judge": {"hook_type": "cliffhanger", "emotion": 5}}, "", MU.catalog(d))
+    assert tense["title"] == "bed_tense"
+    gaming = MU.pick({"id": 2, "judge": {"hook_type": "action", "emotion": 9}}, "gaming", [{**e, "placeholder": False} if e["title"] == "real" else e for e in cat])
+    assert gaming["title"] == "real"                                      # a real track beats a placeholder with the same mood match

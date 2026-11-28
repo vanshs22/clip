@@ -17,6 +17,10 @@
 - Captions measured in the real font (overflow check can now fail), karaoke sweep covers pauses, hook text wraps/shrinks instead of truncating, `story_filler` ffmpeg crash fixed, `low_res_source` only above a 2.2x stretch.
 ### Team
 - `agents/`: 12 role files and the scorecard/loop spec; `kaggle/`: notebook + README (written, not run on Kaggle).
+### Review flow (user approves every step)
+- `--review`: `clipper report` (virality estimate + quality + reasons, clips under 65 held back), `clipper design` (zooms, a push on the payoff, jump cuts with punch-ins, sfx incl. a `hit`, background music with fades, each placement with its reason), `clipper captions JOB N --preview-styles` (numbered sheet of styles on the real clip frame), `clipper check` (render, critics, fixes, scorecards, vision step), `clipper stage/approve`. `clipper export` is refused until all four steps are approved; approvals go stale when the plan changes.
+- `clipper music list|beds|add`: licence-tracked library (licence and source are required), mood-based pick, generated placeholder beds. No downloader: popular songs are copyrighted and platform licences do not travel between apps.
+- Found by looking at the first style sheet: ffmpeg `-ss` before `-i` shifted the subtitle clock, so no caption showed. Fixed (and all eight styles now show on one common frame).
 ### Round 2
 - `clipper score JOB` + `scorecards/`; `export --min-score N` (off by default). `AsyncTranscriber`: live speech runs on a worker so a slow CPU model cannot stall chat bins or clip extraction; a preliminary clip is cut again when a later event grows its window.
 - **Viewer-made Twitch clips as a signal** (`chat.twitch_clips`, `signals.clips_series`, `clips` weight in every profile, `doctor --chat` probe). Built from canned fixtures: the endpoint was NOT reached from the build sandbox. Kick has no equivalent: its clip schema could not be checked, so none was guessed.

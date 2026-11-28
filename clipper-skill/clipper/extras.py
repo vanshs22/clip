@@ -113,7 +113,11 @@ def sfx_wav(kind, out_dir):
 def sfx_events(clip, hook):
     """Where effects go: a pop as the headline appears, a whoosh just before each punch-in. -> [(t_seconds, kind)]. Nothing else: sound design is sparing."""
     ev = [(0.08, "pop")] if hook else []
-    return ev + [(max(0.0, z["t"] - 0.12), "whoosh") for z in clip.get("zooms") or []]
+    for z in clip.get("zooms") or []:
+        ev.append((max(0.0, z["t"] - 0.12), "whoosh"))
+        if z.get("kind") == "push":
+            ev.append((z["t"], "hit"))  # a push lands a beat: the thump is the payoff, the whoosh is the approach
+    return ev
 
 
 TIGHT_GAP, TIGHT_KEEP = 0.8, 0.25   # remove a pause longer than this between two words, leaving this much silence
@@ -152,3 +156,6 @@ def kept_expr(removed, s, e):
         pts.append(g1 - s)
     k.append((pts[-1], e - s))
     return "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in k)
+
+
+SFX["hit"] = "aevalsrc='(0.9*sin(2*PI*(48+60*exp(-18*t))*t)+0.25*(random(0)*2-1)*exp(-40*t))*exp(-7*t)':d=0.5:s=48000"  # low thump with a noise click: lands a payoff

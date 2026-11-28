@@ -22,6 +22,9 @@ def polish(j, rounds=C.MAX_ROUNDS, log=print):
 
 def export(j, out, include_failing=False, min_score=None):
     rep, plan = jload(j.p("report.json")), jload(j.p("plan.json"))
+    if j.opts.get("review"):
+        from . import stages
+        stages.require(j, "done")  # the user said yes to clips, design, captions and the final video
     if j.opts.get("draft"):
         raise SystemExit("last render was a draft; render without --draft before exporting")
     out = Path(out)
@@ -82,10 +85,14 @@ def run_video(src, root, clips=10, export_dir=None, auto_polish=True, log=print,
 
 
 def finish(j, export_dir=None, auto_polish=True, log=print):
-    """render -> QC -> editor-critic polish -> export, using the options stored in the job."""
+    """render -> QC -> editor-critic polish -> export, using the options stored in the job. In review mode (`--review`) nothing is exported here: the user
+    approves each step first (`clipper stage JOB`), and `clipper export` is gated on all four approvals."""
     J.run(j, "qc", log=log)
     if auto_polish:
         polish(j, log=log)
+    if j.opts.get("review"):
+        log(f"review mode: rendered, not exported. Next: clipper stage {j.id}")
+        return j, final_report(j)
     meta, bad = export(j, export_dir or j.p("export")) if export_dir is not False else ([], [])
     fr = final_report(j)
     log(f"exported {len(meta)} clips to {export_dir or j.p('export')}; {len(bad)} not exported (failing QC)")
@@ -137,3 +144,26 @@ def watch_stream(src, out, clips=10, judge=True, style="auto", quality="high", a
     except BaseException as e:
         sess.set("failed", error=redact(str(e))[:300])
         raise
+
+
+def check(j, log=print):
+    """The model's own review before the user is asked anything: render, run the automatic critics, apply mechanical fixes (max rounds), compute the
+    scorecards, and record whether the clips PASS (composite >= 80, no blockers) AND the vision step is resolved (contact sheets viewed and submitted, or
+    recorded as unavailable). Returns the record, also saved to checks.json together with a signature of the plan it was made for."""
+    from . import scorecard, stages
+    from .util import digest
+    polish(j, log=log)
+    cards = scorecard.compute(j)
+    reps = C.load_reports(j)
+    vision = "performed" if reps.get("vision") and reps["vision"].get("assessment") != "NOT PERFORMED" else "unavailable" if reps.get("vision_unavailable") else "pending"
+    plan = jload(j.p("plan.json"))
+    passed = bool(cards) and all(k["gate"] == "pass" for k in cards) and vision != "pending"
+    nxt = []
+    if vision == "pending":
+        nxt.append(f"look at the clips: clipper critique {j.id} --packet, open every sheet, then --submit (or --unavailable WHY if you cannot view images), then clipper check {j.id} again")
+    for k in cards:
+        if k["gate"] != "pass":
+            nxt.append(f"clip {k['clip']}: {k['gate']} composite={k['composite']} blockers={k['blockers']}: fix with clipper edit, or drop it")
+    rec = {"passed": passed, "plan_sig": digest(plan["clips"]), "vision": vision, "clips": cards, "next": nxt}
+    jsave(j.p("checks.json"), rec)
+    return rec
