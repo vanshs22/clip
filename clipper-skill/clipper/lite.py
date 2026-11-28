@@ -155,8 +155,15 @@ def fetch_live_chat(url, cookies, work):
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
     try:
-        _yt(cookies, "--skip-download", "--write-subs", "--sub-langs", "live_chat", "-o", str(work / "chat"), url, timeout=1800)
-        f = next(iter(sorted(work.glob("chat*.live_chat.json"))), None)
+        import time
+        for attempt in range(2):  # YouTube rate-limits the replay (HTTP 429) right after the metadata calls: wait once and try again
+            r = _yt(cookies, "--skip-download", "--write-subs", "--sub-langs", "live_chat", "-o", str(work / "chat"), url, timeout=3600)
+            f = next(iter(sorted(work.glob("chat*.live_chat.json"))), None)
+            if f or "429" not in (r.stderr or ""):
+                break
+            time.sleep(45)
+        if not f:
+            note_skipped("live chat", "no replay returned (" + ((r.stderr or "").strip().splitlines() or ["none"])[-1][:100] + "): windows are picked without chat")
         return ingest.load_chat(f) if f else []
     except SystemExit:
         raise
@@ -280,7 +287,7 @@ def build_digest(url, dest, cookies, clips, profile="gaming"):
     if os.environ.get("CLIPPER_LITE_DL", "full") == "sections":  # least bandwidth (needs a fast ffmpeg route to YouTube; slow through some proxies)
         parts = download_sections(url, wins, cookies, Path(dest) / "sections")
     else:  # one fast native download of the video, then cut the windows locally; nothing else is analysed
-        src = ingest.download(url, dest, cookies)
+        src = ingest.download(url, dest, cookies, subs=False)  # chat was fetched (or skipped) in the scan step
         parts = cut_local(src, wins, Path(dest) / "sections")
     if not parts:
         raise SystemExit("no section could be downloaded")

@@ -86,16 +86,18 @@ def inspect(src, cookies=None):
             "heatmap": j.get("heatmap")}  # YouTube "most replayed" segments, when the video has them
 
 
-def download(src, dest, cookies=None):
+def download(src, dest, cookies=None, subs=True):
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     have = _merged(dest)
     if have:
         return have  # resume: never download twice
     r = run([*(ytdlp() or ["yt-dlp"]), "-f", H264_FIRST, "--merge-output-format", "mp4", "-N", "4", "--ffmpeg-location", ffmpeg(), *YT,
-             "--write-subs", "--sub-langs", "live_chat", "-o", str(dest / "source.%(ext)s"),
+             *(["--write-subs", "--sub-langs", "live_chat"] if subs else []), "-o", str(dest / "source.%(ext)s"),
              *_cookies(cookies), "--", src], timeout=7200)
     out = _merged(dest)
+    if r.returncode and not out and subs and re.search(r"subtitles?|live_chat|429", r.stderr or ""):  # a rate-limited chat replay must never cost the video
+        return download(src, dest, cookies, subs=False)
     if r.returncode and not out:
         raise RuntimeError(r.stderr[-500:])
     if not out and list(dest.glob("source.f*")):  # video and audio arrived as separate files: the merge did not happen (yt-dlp could not run ffmpeg)
@@ -125,8 +127,15 @@ def load_chat(path):
             out.append(j)
         elif "replayChatItemAction" in j:  # YouTube replay: one JSON per line
             a = j["replayChatItemAction"]
-            n = len([x for x in a.get("actions", []) if "addChatItemAction" in x])
-            out += [{"t": int(a.get("videoOffsetTimeMsec", 0)) / 1000, "u": None, "m": ""}] * n
+            t = int(a.get("videoOffsetTimeMsec", 0)) / 1000
+            for x in a.get("actions", []):
+                it = (x.get("addChatItemAction") or {}).get("item") or {}
+                r = it.get("liveChatTextMessageRenderer") or it.get("liveChatPaidMessageRenderer")
+                if not r:
+                    continue  # engagement banners, membership notices, ticker items: not an audience reaction
+                runs = (r.get("message") or {}).get("runs") or []
+                text = "".join(u.get("text") or ((u.get("emoji") or {}).get("shortcuts") or [""])[0] or ((u.get("emoji") or {}).get("emojiId") or "") for u in runs).strip()
+                out.append({"t": t, "u": r.get("authorExternalChannelId") or (r.get("authorName") or {}).get("simpleText"), "m": text})
     return out
 
 

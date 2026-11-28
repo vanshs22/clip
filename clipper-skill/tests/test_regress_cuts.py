@@ -1051,3 +1051,37 @@ def test_sync_report_refuses_to_measure_a_constant_loud_mix():
     x = (0.2 * rng.standard_normal(16000 * 8)).astype("float32")  # steady noise: no speech envelope to align to
     r = retime.sync_report([{"w": "a", "s": 1.0, "e": 1.2}, {"w": "b", "s": 2.0, "e": 2.2}], x, 16000)
     assert r["assessable"] is False and r["lag"] == 0.0
+
+
+def test_download_retries_without_subs_when_the_chat_replay_is_rate_limited(tmp_path, monkeypatch):
+    """HTTP 429 on the live_chat subtitle used to abort the whole video download."""
+    from clipper import ingest
+    calls = []
+
+    class R:
+        def __init__(self, rc, err=""):
+            self.returncode, self.stderr = rc, err
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        if "--write-subs" in cmd:
+            return R(1, "ERROR: Unable to download video subtitles for 'live_chat': HTTP Error 429: Too Many Requests")
+        (tmp_path / "source.mp4").write_bytes(b"x" * 10)
+        return R(0)
+    monkeypatch.setattr(ingest, "run", fake_run)
+    monkeypatch.setattr(ingest, "_merged", lambda d: next(iter(d.glob("source.mp4")), None))
+    out = ingest.download("https://youtu.be/x", tmp_path, None)
+    assert out and len(calls) == 2 and "--write-subs" in calls[0] and "--write-subs" not in calls[1]
+
+
+def test_load_chat_reads_youtube_replay_messages_users_and_emoji(tmp_path):
+    """The parser used to emit one anonymous empty row per action: no unique-chatter count, no hype words."""
+    import json
+    from clipper import ingest
+    def act(ms, who, runs, kind="liveChatTextMessageRenderer"):
+        return json.dumps({"replayChatItemAction": {"videoOffsetTimeMsec": str(ms), "actions": [{"addChatItemAction": {"item": {kind: {"message": {"runs": runs}, "authorExternalChannelId": who, "authorName": {"simpleText": "@" + who}}}}}]}})
+    banner = json.dumps({"replayChatItemAction": {"videoOffsetTimeMsec": "0", "actions": [{"addChatItemAction": {"item": {"liveChatViewerEngagementMessageRenderer": {"message": {"runs": [{"text": "replay is on"}]}}}}}]}})
+    f = tmp_path / "c.live_chat.json"
+    f.write_text("\n".join([banner, act(1500, "u1", [{"text": "KEKW "}, {"emoji": {"shortcuts": [":skull:"]}}]), act(2000, "u2", [{"text": "clip it"}])]))
+    rows = ingest.load_chat(f)
+    assert [(r["t"], r["u"], r["m"]) for r in rows] == [(1.5, "u1", "KEKW :skull:"), (2.0, "u2", "clip it")]
