@@ -379,10 +379,12 @@ def sync(x, R_):
         if a is None:
             continue
         r = retime.sync_report(cw, a, 16000, t0)
-        if abs(r["lag"]) >= 0.12 and r["gain"] >= 0.05:
+        if not r.get("assessable"):
+            R_.add(c, "minor", "sync_not_assessable", "Caption timing cannot be measured: the audio is a constant loud mix", "speech-band envelope has under 12 dB of range", "a measurable speech envelope", "judge timing by watching a draft, or re-time with a stronger Whisper (retranscribe --model large-v3)", "No instrument, no claim.", t=0, target="transcript")
+        elif abs(r["lag"]) >= 0.12 and r["gain"] >= 0.05:
             R_.add(c, "major", "caption_lag", f"Captions are {r['lag']:+.2f}s off the speech", f"best shift {r['lag']:+.2f}s lifts words-on-speech by {r['gain']:.0%}", "words start on speech",
                    "clipper sync JOB N --apply (constant lag) or clipper retranscribe JOB N --language hi (re-time from the audio)", "Captions that lead or lag the voice read as broken.", t=0, target="transcript")
-        elif r["silent_after"] is not None and r["silent_starts"] > 0.3:
+        elif r.get("assessable") and r["silent_starts"] > 0.3:
             R_.add(c, "major", "caption_drift", f"{r['silent_starts']:.0%} of caption words start in silence", f"{r['silent_starts']:.0%} of word starts have no speech energy", "<= 15%",
                    "clipper retranscribe JOB N --language hi (YouTube caption times are interpolated; this re-times them from the audio)", "Wrong word times are worse than none.", t=0, target="transcript")
 

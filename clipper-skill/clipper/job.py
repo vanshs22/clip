@@ -300,7 +300,7 @@ def sync_clip(j, c, words=None, apply=True, min_lag=0.12):
         return {"lag": 0.0, "gain": 0.0, "applied": False, "silent_starts": None, "silent_after": None}
     r = retime.sync_report(cw, x, 16000, t0)
     r["applied"] = False
-    if apply and abs(r["lag"]) >= min_lag and r["gain"] >= 0.05:
+    if apply and r.get("assessable") and abs(r["lag"]) >= min_lag and r["gain"] >= 0.05:
         ids = {id(w) for w in cw}
         tr["words"] = [({**w, "s": round(w["s"] + r["lag"], 3), "e": round(w["e"] + r["lag"], 3)} if id(w) in ids else w) for w in words]
         jsave(j.p("transcript.json"), tr)

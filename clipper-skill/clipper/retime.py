@@ -95,9 +95,11 @@ def sync_report(words, x, sr, t0=0.0, max_lag=0.8):
     "silent_starts": share of word starts in silence at lag 0, "silent_after": same after the shift}."""
     db, hop = _envelope(x, sr)
     if not len(db) or not words:
-        return {"lag": 0.0, "gain": 0.0, "silent_starts": 0.0, "silent_after": 0.0}
+        return {"lag": 0.0, "gain": 0.0, "silent_starts": None, "silent_after": None, "assessable": False}
     thr = max(np.percentile(db, 10) + 12.0, -50.0)
     speech = db >= thr
+    if np.percentile(db, 90) - np.percentile(db, 10) < 12.0:  # loud constant background (game/music mix): the envelope cannot tell speech from noise, so do not pretend to measure
+        return {"lag": 0.0, "gain": 0.0, "silent_starts": None, "silent_after": None, "assessable": False}
 
     def on_speech(shift):
         hits = tot = 0
@@ -113,7 +115,7 @@ def sync_report(words, x, sr, t0=0.0, max_lag=0.8):
         sc = on_speech(float(sh))
         if sc > best + 1e-9 or (abs(sc - best) < 1e-9 and abs(sh) < abs(lag)):
             best, lag = sc, float(sh)
-    return {"lag": round(lag, 2), "gain": round(best - base, 3), "silent_starts": round(1 - base, 3), "silent_after": round(1 - best, 3)}
+    return {"lag": round(lag, 2), "gain": round(best - base, 3), "silent_starts": round(1 - base, 3), "silent_after": round(1 - best, 3), "assessable": True}
 
 
 def shift(words, lag):

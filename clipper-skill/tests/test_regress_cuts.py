@@ -1043,3 +1043,11 @@ def test_respace_puts_evenly_spaced_caption_words_on_the_real_voiced_time():
     first, second = out[:4], out[4:]
     assert abs(first[0]["s"] - 1.2) < 0.15 and first[-1]["e"] <= 2.45 and abs(second[0]["s"] - 3.6) < 0.15 and second[-1]["e"] <= 4.85
     assert retime.sync_report(out, x, sr)["silent_starts"] < 0.15
+
+
+def test_sync_report_refuses_to_measure_a_constant_loud_mix():
+    from clipper import retime
+    rng = np.random.default_rng(3)
+    x = (0.2 * rng.standard_normal(16000 * 8)).astype("float32")  # steady noise: no speech envelope to align to
+    r = retime.sync_report([{"w": "a", "s": 1.0, "e": 1.2}, {"w": "b", "s": 2.0, "e": 2.2}], x, 16000)
+    assert r["assessable"] is False and r["lag"] == 0.0
