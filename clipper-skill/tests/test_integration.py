@@ -594,7 +594,7 @@ def test_review_flow_design_music_check_and_gated_export(spoken, tmp_path, ff, m
     cli.cmd_approve(ns(step="clips", ids=str(ids[0]), min_virality=0, note="", override_check=False))
     plan = util.jload(j.p("plan.json"))
     assert [c["id"] for c in plan["clips"] if not c.get("dropped")] == [ids[0]]
-    cli.cmd_design(ns(clip=None, set=None, no_music=False, music_file=None))
+    cli.cmd_design(ns(clip=None, set=None, no_music=False, music_file=None, music_title=None))
     c = util.jload(j.p("plan.json"))["clips"][0]
     assert c["music"] and c["music"]["title"].startswith("bed_") and c["sfx"] is True and c["design"]["why"]
     J.run(j, "qc", log=lambda *_: None)
