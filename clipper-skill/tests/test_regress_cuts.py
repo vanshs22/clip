@@ -1172,3 +1172,30 @@ def test_nocaps_span_keeps_the_words_for_timing_but_draws_no_caption(tmp_path):
     shown = json.loads((tmp_path / "clip_01.words.json").read_text())
     hidden = [w["w"] for w in ws if 1.5 <= w["s"] < 3.2]
     assert hidden and not any(w["w"] in hidden for w in shown) and len(shown) == len(ws) - len(hidden)
+
+
+def test_reaction_window_starts_three_seconds_early_and_ends_when_the_level_settles():
+    from clipper import score
+    audio = [-40.0] * 100
+    for k in range(50, 56):
+        audio[k] = -15.0                      # a 6 s loud reaction peaking at 50
+    s, e = score.reaction_window(audio, 50, 100)
+    assert s == 47.0 and 58.0 <= e <= 59.0, (s, e)   # settles at 56, + 2.5 s breathe
+    audio2 = [-40.0] * 100
+    for k in range(50, 80):
+        audio2[k] = -15.0                      # never settles: capped at 8 s + breathe
+    s2, e2 = score.reaction_window(audio2, 50, 100)
+    assert e2 == 60.5
+    assert score.reaction_window(None, 10, 100)[0] == 7.0
+    assert score.reaction_window(audio, 50, 100, cuts=[47.5])[0] == 47.5   # a scene cut 2-4 s before the peak wins as the start
+
+
+def test_yt_calls_put_double_dash_before_the_url_and_titles_are_length_checked(monkeypatch):
+    from clipper import lite, critics
+    seen = {}
+    monkeypatch.setattr(lite.ingest, "ytdlp", lambda: ["yt-dlp"])
+    monkeypatch.setattr(lite, "run", lambda cmd, **kw: seen.setdefault("cmd", cmd))
+    lite._yt(None, "--skip-download", "https://youtu.be/x")
+    assert seen["cmd"][-2:] == ["--", "https://youtu.be/x"]
+    c = {"final_start": 0.0, "final_end": 20.0, "id": 1, "title": "x" * 70, "headline": "auto", "hook_text": "H", "zooms": [{"t": 1.0}]}
+    assert "title_too_long" in {f[1] for f in critics.opening_findings(c, [{"w": "a", "s": 0.1, "e": 0.3}], cuts=[])}

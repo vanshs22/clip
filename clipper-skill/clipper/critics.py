@@ -321,6 +321,11 @@ def opening_findings(c, words, cuts, long_s=45.0):
         out.append(("minor", "no_headline", "No headline on the opening", "headline not set", "add a one-line headline (edit --hook)", None))
     if not any(s <= t <= s + 3.0 for t in cuts) and not any(z.get("t", 99) <= 3.0 for z in c.get("zooms") or []):
         out.append(("minor", "static_open", "No cut or zoom in the first 3 s", "0 visual changes in 0-3 s", "add a punch-in near 1.5 s (edit --zoom-at 1.5)", None))
+    title, hook = str(c.get("title") or ""), str(c.get("hook_text") or c.get("headline") or "")
+    if len(title) > 60:
+        out.append(("minor", "title_too_long", f"Title is {len(title)} characters (limit 60)", f"{len(title)} chars", "shorten: subject + what happens", None))
+    if len(hook.split()) > 9 and c.get("hook_style") == "card":
+        out.append(("minor", "hook_too_long", f"Hook card has {len(hook.split())} words (limit 9)", f"{len(hook.split())} words", "shorten the headline (edit --hook)", None))
     if d > long_s:
         out.append(("minor", "long_for_format", f"{d:.0f}s: the reference Shorts run 8-31 s", f"duration {d:.1f}s", "cut to the one beat that pays off", None))
     return out

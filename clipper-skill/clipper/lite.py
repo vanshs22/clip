@@ -142,6 +142,9 @@ def _yt(cookies, *args, timeout=900, env=None):
     exe = ingest.ytdlp()
     if exe is None:
         raise SystemExit("yt-dlp is not installed: pip install yt-dlp")
+    args = list(args)
+    if args and re.match(r"https?://", str(args[-1])) and "--" not in args:
+        args.insert(len(args) - 1, "--")  # a URL that starts with '-' must never be read as an option
     return run([*exe, *ingest.YT, *ingest._cookies(cookies), *args], timeout=timeout, **({"env": env} if env else {}))
 
 

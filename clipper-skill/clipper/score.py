@@ -118,19 +118,32 @@ def _refine_peak(t, series, radius=10):
     return bt
 
 
+SETUP_S, SETTLE_DB, SETTLE_S, REACT_CAP_S, BREATHE_S = 3.0, 3.0, 1, 8.0, 2.5   # reaction-span rules (hubpost-clipper's numbers): setup before the peak, level back within 3 dB, cap 8 s, breathe 2.5 s
+
+
+def reaction_window(audio, t, duration, cuts=None):
+    """Start/end of a loud moment at second t (audio = per-second level in dB): start SETUP_S before the peak (or at a scene cut 2-4 s before it), end when the level has
+    settled within SETTLE_DB of its own baseline (median of the 60 s before) for SETTLE_S s, at most REACT_CAP_S after the peak, plus BREATHE_S so the reaction is never cut on
+    its tail. -> (start, end). Pure: no media."""
+    audio = audio or []
+    before = [c for c in (cuts or []) if t - 4 <= c <= t - 2]
+    s = max(0.0, before[-1] if before else t - SETUP_S)
+    base = 0.0
+    if audio:
+        lo = audio[max(0, int(t) - 60):max(1, int(t) - 3)] or audio
+        base = sorted(lo)[len(lo) // 2]
+    end = t + REACT_CAP_S
+    for k in range(int(t) + 1, min(len(audio) - SETTLE_S, int(t + REACT_CAP_S) + 1)):
+        if all(audio[k + i] <= base + SETTLE_DB for i in range(SETTLE_S)):
+            end = k
+            break
+    return round(s, 2), round(min(end + BREATHE_S, duration), 2)
+
+
 def _event_clip(t, duration, cuts, audio, win=20):
     """A candidate for a moment WITHOUT usable speech: start at the nearest scene cut before the peak (or 8 s before), end when the audio falls
     back toward its median (or 12 s after). Boundaries are time-based, so these carry no sentence checks."""
-    before = [c for c in (cuts or []) if t - 15 <= c <= t - 2]
-    s = max(0.0, (before[-1] if before else t - 8))
-    med = sorted(audio)[len(audio) // 2] if audio else 0
-    e = t + 12
-    if audio:
-        for k in range(int(t + 4), min(len(audio), int(t + 25))):
-            if audio[k] <= med and k - t >= 4:
-                e = k + 1.5
-                break
-    e = min(e, duration)
+    s, e = reaction_window(audio, t, duration, cuts)
     return {"kind": "event", "core_words": [0, 0], "final_words": [0, 0], "core_start": t - 2, "core_end": t + 2, "final_start": round(s, 2),
             "final_end": round(max(e, s + 6), 2), "text": "", "issues": [], "boundary_quality": 1.0}
 

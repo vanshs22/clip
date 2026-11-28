@@ -74,11 +74,18 @@ The user can ask for changes in plain words at any time. Map the request to ONE 
 | "start with the best part" / "hook the viewer first" | `--cold-open auto` (payoff beat first, riser + hit, then rewind; picked from surprise words and the busiest picture; `--cold-open off` to undo) |
 | "it rambles" / "cut the boring middle" | `--skip 9-19` (clip seconds, snapped between words; `--skip off` restores) |
 | "keep the headline on" | `--headline-full on` |
+| "no captions while the game talks" | `--nocaps 12-18` (clip seconds; `--nocaps off`) |
+| "headline as a card" | `--hook-style card` (white rounded card, black text, no emoji, <= 9 words) |
+| "captions are late / early" | `clipper verify JOB N` (re-transcribes the finished clip; `--apply` fixes a picture/sound lag); `clipper sync JOB N --apply` (constant lag on the words) |
+| "more clips from this video" | `clipper more JOB 5` (next-best moments appended; existing ids, edits and rejections stay) |
 | "drop this clip" | `--drop` |
 Layouts still need the user's yes (section 4). Never apply a change the user did not ask for; if a request is ambiguous (which clip? how much?), ask one short question.
 
 ## 5c. Watch it like a viewer (before you ask the user)
 `clipper attention JOB [N]` measures what a short-attention viewer gets: dead first second, 3 s stalls, long lulls, caption floods, low energy vs 13 working Shorts, and writes `review/attention/clip_NN.png` (frames every 0.25 s for 0-3 s, then every second, with SFX/zoom marks). OPEN the image and answer: what is this in 1 s? is there a reason to stay by 3 s? does something change every ~3 s? is the payoff worth it and does the clip end on it? Fix with `--cold-open auto`, `--skip A-B`, `--hook`, a different layout or style, then render and look again. You cannot hear: levels are measured, taste is the user's.
+
+## 5d. Stranger test and verification (before the FINAL ask)
+`clipper blind JOB N` builds a packet of frames + caption words with NO title or context. Give ONLY that to a fresh sub-agent with `review/blind/brief.md` (A what happens, B the payoff and when, C what got in the way). Compare its A/B with what really happens, write `{A,B,C,match,fix}` and run `clipper blind JOB N --submit answers.json`. A failed retelling names the fix (start earlier / end later / end earlier); two failures: drop the clip or say it needs context. `clipper verify JOB N` checks caption timing against the audio of the finished file and the picture/sound lag; both say "not assessable" over a constant loud game mix instead of guessing. Per-streamer memory (`~/.clipper/streamers.json`): an approved layout is proposed again for the same channel (never applied without a yes); word fixes ("lucia" -> "Lucia") are applied to the transcript.
 
 ## 6. Rules
 - Completeness beats length: clips start on a complete thought and end after the payoff; throat-clearing ("Okay. Yeah.") is trimmed from the front.
