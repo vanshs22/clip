@@ -476,7 +476,7 @@ def test_chat_loaders_and_fingerprint(tmp_path):
     j.write_text(json.dumps({"comments": [{"content_offset_seconds": 3.0, "commenter": {"name": "a"}, "message": {"body": "hi"}}]}))
     assert ingest.load_chat(j)[0]["t"] == 3.0
     y = tmp_path / "y.jsonl"
-    y.write_text(json.dumps({"replayChatItemAction": {"videoOffsetTimeMsec": "4000", "actions": [{"addChatItemAction": {}}, {"addChatItemAction": {}}]}}) + "\n")
+    y.write_text(json.dumps({"replayChatItemAction": {"videoOffsetTimeMsec": "4000", "actions": [{"addChatItemAction": {"item": {"liveChatTextMessageRenderer": {"message": {"runs": [{"text": "a"}]}, "authorExternalChannelId": "u1"}}}}, {"addChatItemAction": {"item": {"liveChatTextMessageRenderer": {"message": {"runs": [{"text": "b"}]}, "authorExternalChannelId": "u2"}}}}]}}) + "\n")
     assert len(ingest.load_chat(y)) == 2
     a = tmp_path / "a.bin"
     a.write_bytes(b"x" * 3_000_000)
