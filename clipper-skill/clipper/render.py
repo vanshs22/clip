@@ -1,6 +1,6 @@
 """FFmpeg renderer + QC. One clip = one cached file; the cache key is the full clip spec PLUS the source fingerprint, resolved caption style,
 and quality settings, so an edit re-renders only that clip and a render from a different source/config is never reused."""
-import os, re, shutil, sys, threading
+import json, os, re, shutil, sys, threading
 from pathlib import Path
 from . import captions, extras, speaker, upscale, layouts, platforms
 from .util import digest, ffmpeg, probe, run, jsave, note_skipped, sha256_file
@@ -195,12 +195,14 @@ def preview_frame(src, info, t, layout, out, lay=None, filler=None, w=540, h=960
     return str(out) if r.returncode == 0 and out.exists() else None
 
 
-def afilter(has_audio, clean, music_idx, music_db, dur=None, sfx=()):
+def afilter(has_audio, clean, music_idx, music_db, dur=None, sfx=(), av_lag=0.0):
     """Audio graph ending in [a]: optional cleanup, optional ducked music, loudness normalisation to -14 LUFS (resampled to 48 kHz: loudnorm
     otherwise upsamples to 192 kHz), and 15/30 ms edge fades so a cut never clicks."""
     if not has_audio:
         return None
     voice = "highpass=f=80,afftdn=nf=-25," if clean else ""
+    if abs(av_lag) >= 0.04:  # measured picture-vs-sound skew (clipper verify): + = the picture trails the sound, so delay the sound; - = the picture leads, so start the sound later in the file
+        voice = (f"adelay={int(av_lag * 1000)}:all=1," if av_lag > 0 else f"atrim=start={-av_lag:.3f},asetpts=PTS-STARTPTS,") + voice
     edge = f",aresample=48000,afade=t=in:st=0:d=0.015" + (f",afade=t=out:st={max(0.0, dur - 0.03):.3f}:d=0.03" if dur else "")
     src, pre = "[0:a]", ""
     if sfx:  # sfx: [(input_index, t_seconds, dB)] mixed into the voice BEFORE loudness normalisation, so the finished clip still lands on -14 LUFS
@@ -356,7 +358,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
         sty = "none"
     sfile = opts.get("style_file")
     spec = {k: clip.get(k) for k in ("final_start", "final_end", "layout", "zoom", "zooms", "focus_x", "id", "broll", "music", "audio", "upscale", "interpolate",
-                                     "regions", "pct", "swap", "filler", "headline", "headline_full", "cold_open", "cold_flip", "skips", "progress", "card", "sfx", "tight_key")}
+                                     "regions", "pct", "swap", "filler", "headline", "headline_full", "cold_open", "cold_flip", "skips", "av_lag", "progress", "card", "sfx", "tight_key")}
     spec.update(style=sty, cap=cap, emoji_v=1, render_rev=RENDER_REV, style_file=sha256_file(sfile) if sfile and Path(sfile).is_file() else None, draft=draft,
                 src=opts.get("src_fp"), logo=opts.get("logo"), fade=opts.get("fade"), platform=opts.get("platform"), cap_v=2, quality=opts.get("quality"), intro=opts.get("intro"), outro=opts.get("outro"),
                 reliable_spk=bool((spk or {}).get("reliable")))
@@ -382,6 +384,10 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
             if layout in layouts.CARD:
                 card = (text, int(layouts.band(layout, clip.get("pct")) * H), dur)
     cw = [dict(w, i=i) for i, w in enumerate(words) if s - 0.01 <= w["s"] < e - 0.05]  # by START: a word that begins after the cut is not in the clip
+    try:  # the caption words on THIS render's clock (after jump cuts, skips and cold open): what `clipper verify` compares with the audio of the finished file
+        (out_dir / f"clip_{clip['id']:02d}.words.json").write_text(json.dumps([{"w": w["w"], "s": round(w["s"] - s, 3), "e": round(w["e"] - s, 3)} for w in cw if sty != "none"], ensure_ascii=False))
+    except OSError:
+        pass
     ass, emo, clip["captions_n"], clip["captions_overflow"] = None, [], 0, 0
     hook = (clip.get("hook_text") or clip.get("title")) if clip.get("headline") in (True, "auto") else clip.get("headline")
     if (sty != "none" and cw) or hook or clip.get("progress") or card:
@@ -458,7 +464,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
             if w and t < dur - 0.3:
                 extra += ["-i", w]
                 sfx.append((base + len(sfx), t, extras.sfx_db(kind)))
-    af = afilter(info["audio"], clip.get("audio") == "clean", first_emoji + len(emo) if mus else None, (mus or {}).get("db", -22), dur, sfx)
+    af = afilter(info["audio"], clip.get("audio") == "clean", first_emoji + len(emo) if mus else None, (mus or {}).get("db", -22), dur, sfx, float(clip.get("av_lag") or 0))
 
     def go(codec):
         cmd = [ffmpeg(), "-hide_banner", "-y", "-ss", f"{ss:.3f}", "-i", inp, *extra, "-t", f"{dur:.3f}",

@@ -1085,3 +1085,31 @@ def test_load_chat_reads_youtube_replay_messages_users_and_emoji(tmp_path):
     f.write_text("\n".join([banner, act(1500, "u1", [{"text": "KEKW "}, {"emoji": {"shortcuts": [":skull:"]}}]), act(2000, "u2", [{"text": "clip it"}])]))
     rows = ingest.load_chat(f)
     assert [(r["t"], r["u"], r["m"]) for r in rows] == [(1.5, "u1", "KEKW :skull:"), (2.0, "u2", "clip it")]
+
+
+def test_caption_report_flags_a_constant_offset_and_refuses_few_matches():
+    from clipper import verify
+    r = verify.caption_report([0.4, 0.42, 0.38, 0.41, 0.39, 0.4, 0.43], 9)
+    assert r["assessable"] and abs(r["median"] - 0.4) < 0.03 and r["late_share"] == 0.0
+    assert not verify.caption_report([0.4, 0.4], 9)["assessable"]
+
+
+def test_av_lag_series_finds_a_known_picture_delay_and_refuses_noise():
+    from clipper import verify
+    rng = np.random.default_rng(5)
+    F = 50
+    env = np.abs(np.convolve(rng.standard_normal(F * 20), np.ones(8) / 8, mode="same"))  # voice envelope
+    delay = 6  # picture trails the sound by 0.12 s
+    mot = np.concatenate([np.zeros(delay), env])[:len(env) + 5] + rng.standard_normal(len(env) + 5) * 0.02
+    lag, corr = verify.av_lag_from_series(mot, env)
+    assert lag is not None and abs(lag - delay / F) <= 0.03 and corr > 0.8, (lag, corr)
+    lag2, corr2 = verify.av_lag_from_series(rng.standard_normal(F * 20), env)
+    assert lag2 is None
+
+
+def test_align_reports_per_word_offsets():
+    from clipper import retime
+    cap = [{"w": w, "s": 1.0 + i * 0.3, "e": 1.2 + i * 0.3} for i, w in enumerate(["alpha", "beta", "gamma"])]
+    heard = [{"w": w, "s": 1.5 + i * 0.3, "e": 1.7 + i * 0.3, "p": .9} for i, w in enumerate(["alpha", "beta", "gamma"])]
+    _, st = retime.align_words(cap, heard)
+    assert st["offsets"] == [0.5, 0.5, 0.5]

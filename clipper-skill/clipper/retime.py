@@ -60,6 +60,7 @@ def align_words(text_words, timed_words):
             i -= 1
         else:
             j -= 1
+    offsets = [round(b[j]["s"] - a[i]["s"], 3) for i, j in pair.items()]  # measured time minus caption time, before the caption times are replaced
     out = [dict(x) for x in a]
     for i, j in pair.items():
         out[i]["s"], out[i]["e"], out[i]["p"] = round(b[j]["s"], 3), round(b[j]["e"], 3), max(out[i].get("p", 0.5), b[j].get("p", 0.7))
@@ -78,7 +79,7 @@ def align_words(text_words, timed_words):
         out[k + 1]["s"] = max(out[k + 1]["s"], out[k]["s"])
         if out[k]["e"] > out[k + 1]["s"]:
             out[k]["e"] = max(out[k]["s"] + 0.05, out[k + 1]["s"])
-    return out, {"matched": round(len(pair) / n, 3), "n": n}
+    return out, {"matched": round(len(pair) / n, 3), "n": n, "offsets": offsets}
 
 
 def _envelope(x, sr, hop=0.01):

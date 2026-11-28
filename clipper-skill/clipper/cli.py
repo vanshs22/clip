@@ -311,7 +311,7 @@ def cmd_edit(a):
         focus_x=a.focus_x, drop=a.drop or None, broll_dir=a.broll_dir, no_broll=a.no_broll or None, music=a.music, music_db=a.music_db,
         audio=a.audio, upscale=a.upscale, interpolate=a.interpolate or None, zooms_clear=a.no_zooms or None, logo=a.logo, fade=a.fade or None,
         regions={k: getattr(a, k) for k in LAY.REGIONS if getattr(a, k)} or None, pct=a.layout_pct, swap=a.swap or None, filler=a.filler, card=a.card, hook=a.hook,
-        progress=a.progress or None, end_sentences=a.end_sentences, sfx=a.sfx, tighten=a.tighten, headline_full=a.headline_full, cold_open=a.cold_open, skip=a.skip, captions_trust=a.captions_trust, start_sentences=a.start_sentences, complete=a.complete or None).items() if v is not None}
+        progress=a.progress or None, end_sentences=a.end_sentences, sfx=a.sfx, tighten=a.tighten, headline_full=a.headline_full, cold_open=a.cold_open, skip=a.skip, av_lag=a.av_lag, captions_trust=a.captions_trust, start_sentences=a.start_sentences, complete=a.complete or None).items() if v is not None}
     if a.zoom_at is not None:
         ops["zoom_add"] = {"t": a.zoom_at, "dur": a.zoom_for, "amt": a.zoom_amt}
     c = J.edit_clip(j, a.clip, ops)
@@ -411,6 +411,35 @@ def cmd_sync(a):
     if r.get("applied"):
         j.invalidate("render")
     print(json.dumps(r, indent=1))
+
+
+def cmd_verify(a):
+    """Check a FINISHED clip against its own audio: caption timing (re-transcribe the render) and picture/sound lag (facecam mouth vs voice). --apply sets av_lag."""
+    from . import verify as V
+    j = get(a)
+    plan, ren = jload(j.p("plan.json")), jload(j.p("render.json")) or {"files": {}}
+    c = next((c for c in plan["clips"] if c["id"] == a.clip), None)
+    f = (ren.get("files") or {}).get(str(a.clip))
+    if c is None or not f or not Path(f).is_file():
+        raise SystemExit("render the clip first (clipper render JOB)")
+    words_f = Path(f).with_name(f"clip_{a.clip:02d}.words.json")
+    cw = json.loads(words_f.read_text()) if words_f.exists() else []
+    lang = (jload(j.p("source.json")) or {}).get("captions_lang") or None
+    out = {"clip": a.clip, "captions": V.verify_caption_timing(f, cw, a.model, lang, j.p("cache", "verify")) if cw else {"assessable": False, "why": "no caption words (captions off)"}}
+    cam = ((c.get("regions") or {}).get("cam"))
+    src = jload(j.p("source.json"))
+    if cam and src.get("info", {}).get("width"):
+        W_, H_ = src["info"]["width"], src["info"]["height"]
+        box = (int(cam[0] * W_), int(cam[1] * H_), int(cam[2] * W_), int(cam[3] * H_))
+        lag, corr = V.av_lag_mouth(src["path"], max(0.0, c["final_start"]), min(40.0, c["final_end"] - c["final_start"]), box)
+        out["av_lag"] = {"lag": lag, "corr": corr, "assessable": lag is not None}
+        if a.apply and lag is not None and abs(lag) >= 0.04:
+            J.edit_clip(j, a.clip, {"av_lag": lag})
+            out["av_lag"]["applied"] = True
+    else:
+        out["av_lag"] = {"assessable": False, "why": "no facecam region on this clip"}
+    jsave(j.p("review", "verify", f"clip_{a.clip:02d}.json"), out)
+    print(json.dumps(out, ensure_ascii=False, indent=1))
 
 
 def cmd_design(a):
@@ -850,7 +879,7 @@ def main(argv=None):
     s = sp.add_parser("edit")
     s.add_argument("job"), s.add_argument("clip", type=int)
     s.add_argument("--start-shift", type=float), s.add_argument("--end-shift", type=float)
-    s.add_argument("--captions-trust", choices=["on", "off"], help="vouch for a clip whose transcript was flagged unreliable: automatic captions go back on"), s.add_argument("--tighten", choices=["on", "off"], help="jump-cut pauses longer than 0.8 s inside the clip (default off; look at the result)"), s.add_argument("--headline-full", choices=["on", "off"], help="keep the headline on screen for the whole clip instead of the first 3 s"), s.add_argument("--skip", help="drop a rambling stretch: seconds from the clip start as A-B (e.g. 9-19), snapped between words; 'off' restores"), s.add_argument("--cold-open", choices=["on", "off", "auto"], help="show the payoff beat first (1.2-3 s, with a riser and a hit at the flip), then rewind to the start"), s.add_argument("--sfx", choices=["on", "off"], help="a synthesised pop at the headline and a whoosh before each punch-in (default off)"), s.add_argument("--end-sentences", type=int, help="+N adds N sentences at the end (ending not finished / payoff cut), -N removes N")
+    s.add_argument("--captions-trust", choices=["on", "off"], help="vouch for a clip whose transcript was flagged unreliable: automatic captions go back on"), s.add_argument("--tighten", choices=["on", "off"], help="jump-cut pauses longer than 0.8 s inside the clip (default off; look at the result)"), s.add_argument("--headline-full", choices=["on", "off"], help="keep the headline on screen for the whole clip instead of the first 3 s"), s.add_argument("--av-lag", type=float, help="seconds the picture trails the sound (from `clipper verify`); the sound is delayed by this much"), s.add_argument("--skip", help="drop a rambling stretch: seconds from the clip start as A-B (e.g. 9-19), snapped between words; 'off' restores"), s.add_argument("--cold-open", choices=["on", "off", "auto"], help="show the payoff beat first (1.2-3 s, with a riser and a hit at the flip), then rewind to the start"), s.add_argument("--sfx", choices=["on", "off"], help="a synthesised pop at the headline and a whoosh before each punch-in (default off)"), s.add_argument("--end-sentences", type=int, help="+N adds N sentences at the end (ending not finished / payoff cut), -N removes N")
     s.add_argument("--start-sentences", type=int, help="-N pulls N earlier sentences in (needs setup), +N drops N from the front")
     s.add_argument("--complete", action="store_true", help="finish a cut-off thought and any question's answer at the end")
     s.add_argument("--captions", choices=STYLE_CHOICES), s.add_argument("--caption-scale", type=float), s.add_argument("--caption-y", type=int, help="move captions up (+) or down (-) by N px of 1920 (they hide a face / sit under the platform UI)")
@@ -880,6 +909,8 @@ def main(argv=None):
     s.add_argument("job"), s.set_defaults(f=cmd_check)
     s = sp.add_parser("sync", help="caption timing vs the real audio for one clip (lag, words starting in silence); --apply fixes a constant lag")
     s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--apply", action="store_true"), s.set_defaults(f=cmd_sync)
+    s = sp.add_parser("verify", help="check a finished clip against its own audio: caption timing (re-transcribe) and picture/sound lag")
+    s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--model", default="small"), s.add_argument("--apply", action="store_true"), s.set_defaults(f=cmd_verify)
     s = sp.add_parser("attention", help="short-attention viewer review of the rendered clips: stalls, dead first second, frame strip to look at")
     s.add_argument("job"), s.add_argument("clip", type=int, nargs="?"), s.set_defaults(f=cmd_attention)
     s = sp.add_parser("design", help="place zooms, pushes, jump cuts, sfx and music per clip (with reasons); --set FILE to rewrite one clip's design")

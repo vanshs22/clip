@@ -4,6 +4,7 @@ motion signals, judging, rendering) runs on the digest: minutes instead of the w
 Honest limits: YouTube's auto-captions are rougher than Whisper (names, Hindi/Hinglish) and have no word end times, so they only PICK windows; the real cut points
 come from Whisper and the waveform on the downloaded sections. Comments and heatmap exist only on some videos; a live-chat replay exists only for streams."""
 import json, math, os, re
+import numpy as np
 from pathlib import Path
 from . import ingest, score, signals as S
 from .util import ffmpeg, jload, jsave, note_skipped, probe, run
@@ -172,12 +173,57 @@ def fetch_live_chat(url, cookies, work):
         return []
 
 
+BIN, BASE_BINS, WARMUP_S, SPIKE_RATIO, SPIKE_Z, MIN_PEOPLE = 10, 30, 120, 2.5, 3.0, 5
+
+
+def chat_spike_series(chat, duration):
+    """Per-second 0..1 spikiness from DISTINCT chatters per 10 s bin against the previous 300 s (hubpost-clipper's formula, our code): a bin counts when its people are
+    >= SPIKE_RATIO x the baseline, or >= SPIKE_Z robust z-scores above it when the chat is busy; at least MIN_PEOPLE people (3 when the baseline is under 3); the first 120 s
+    are ignored; score = people * (1 + 2 x share of reaction words); a poll (>= 10 messages with one text over 40 %) counts x0.4. Bots (`!cmd`) are dropped."""
+    nb = int(duration // BIN) + 1
+    people, react, texts = [set() for _ in range(nb)], [0] * nb, [[] for _ in range(nb)]
+    for c in chat:
+        m = str(c.get("m") or "").strip()
+        if not m or m.startswith("!"):
+            continue
+        b = int(c["t"] // BIN)
+        if 0 <= b < nb:
+            people[b].add(c.get("u") or id(c))
+            react[b] += bool(HYPE.search(m))
+            texts[b].append(m.lower())
+    n_people = [len(p) for p in people]
+    out = [0.0] * nb
+    for b in range(nb):
+        if b * BIN < WARMUP_S:
+            continue
+        base = n_people[max(0, b - BASE_BINS):b]
+        med = float(np.median(base)) if base else 0.0
+        mad = float(np.median([abs(x - med) for x in base])) if base else 0.0
+        need = MIN_PEOPLE if med >= 3 else 3
+        p = n_people[b]
+        z = (p - med) / (1.4826 * mad + 1e-9) if mad > 0 else 0.0
+        if p < need or not (p >= SPIKE_RATIO * max(med, 1.0) or (med >= 1.4 and z >= SPIKE_Z)):
+            continue
+        t = texts[b]
+        share = react[b] / max(1, len(t))
+        poll = len(t) >= 10 and max(t.count(x) for x in set(t)) / len(t) > 0.4 and not any(HYPE.search(x) for x in set(t) if t.count(x) / len(t) > 0.4)
+        out[b] = p * (1 + 2 * share) * (0.4 if poll else 1.0)
+    top = sorted(out)[int(len(out) * 0.99)] if any(out) else 0.0
+    norm = [min(1.0, x / top) if top > 0 else 0.0 for x in out]
+    s = [0.0] * (int(duration) + 1)
+    for b, v in enumerate(norm):
+        if v > 0:
+            for i in range(max(0, b * BIN - 5), min(len(s), (b + 1) * BIN + 5)):
+                s[i] = max(s[i], v)
+    return s
+
+
 def chat_moment_series(chat, duration, lag=CHAT_LAG):
     """Live-chat replay -> a 0..1 series per second. Base = unique chatters per second with spam, bots and one-user repeats removed (signals.chat_series); plus hype
     tokens (lol, KEKW, 💀, 'clip it'); the series is shifted EARLIER by `lag` s because viewers react after the moment. A replay with under 30 messages gives [] (no signal)."""
     if len(chat or []) < 30:
         return []
-    base = S.chat_series(chat, duration)
+    base = chat_spike_series(chat, duration)
     n = len(base)
     hype = [0.0] * n
     for c in chat:
