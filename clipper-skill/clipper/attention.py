@@ -27,6 +27,18 @@ def frames(path, dur):
     return a[:n * W * H].reshape(n, H, W)
 
 
+def frames_range(path, t0, dur):
+    """Like frames() for [t0, t0+dur) of a source file."""
+    from .util import ffmpeg
+    r = subprocess.run([ffmpeg(), "-v", "error", "-ss", f"{max(0.0, t0):.3f}", "-t", f"{dur:.2f}", "-i", str(path), "-vf", f"fps={FPS},scale={W}:{H},format=gray", "-f", "rawvideo", "-"],
+                       capture_output=True, timeout=300)
+    if r.returncode or not r.stdout:
+        return None
+    a = np.frombuffer(r.stdout, dtype="uint8")
+    n = len(a) // (W * H)
+    return a[:n * W * H].reshape(n, H, W)
+
+
 def motion(fr):
     """Mean absolute difference between consecutive samples, per sample (len n-1, first value copied so len == n)."""
     d = np.abs(fr[1:].astype("int16") - fr[:-1].astype("int16")).mean(axis=(1, 2))

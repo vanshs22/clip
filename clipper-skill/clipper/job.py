@@ -272,6 +272,18 @@ def retranscribe_clip(j, cid, model="medium", pad=3.0):
     return c
 
 
+def _source_motion(j, c):
+    """(t0, per-0.25 s mean frame change) of the clip's span in the source, or None when it cannot be decoded: lets the cold open pick a teaser the viewer can SEE."""
+    try:
+        from . import attention as AT
+        src = jload(j.p("source.json"))["path"]
+        s, e = c["final_start"], c["final_end"]
+        fr = AT.frames_range(src, s, e - s)
+        return (s, [float(x) for x in AT.motion(fr)]) if fr is not None and len(fr) > 4 else None
+    except Exception:
+        return None
+
+
 def edit_clip(j, cid, ops):
     """The single place clips are modified (CLI, MCP and critic auto-fixes all come here). Invalidates only the render."""
     from . import boundaries as B, extras
@@ -373,7 +385,7 @@ def edit_clip(j, cid, ops):
     if "cold_open" in ops:  # show the payoff beat first, then rewind (a PROPOSAL the user sees in the draft); "off" removes it
         from . import design as D
         if ops["cold_open"] in ("on", "auto"):
-            r = D.cold_open_range(c, words, cuts=(jload(j.p("signals.json")) or {}).get("cuts", []))
+            r = D.cold_open_range(c, words, cuts=(jload(j.p("signals.json")) or {}).get("cuts", []), motion=_source_motion(j, c))
             if r is None:
                 raise SystemExit("cold open: this clip has no peak far enough from its start (it already opens on the payoff), nothing to flip")
             c["cold_open"] = r

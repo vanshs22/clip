@@ -18,7 +18,7 @@ SURPRISE = re.compile(r"(\bwait\b|\bwhat\b|\bno way\b|\bomg\b|\bbro\b|\bhold on\
 COLD_MIN, COLD_MAX, COLD_AFTER = 1.2, 3.8, 6.0   # teaser length bounds (s); the peak must sit at least COLD_AFTER into the clip or the opening already is the payoff
 
 
-def cold_open_range(clip, words, peak=None, cuts=()):
+def cold_open_range(clip, words, peak=None, cuts=(), motion=None):
     """The beat to show FIRST (cold open: payoff, then rewind): -> {"a", "b"} source seconds on word boundaries, COLD_MIN..COLD_MAX long, or None when the clip
     already opens on its peak or has no usable peak. Prefers the sentence that holds the peak; otherwise the words around it."""
     s, e = clip["final_start"], clip["final_end"]
@@ -47,6 +47,18 @@ def cold_open_range(clip, words, peak=None, cuts=()):
             sc = 3.0 + max(0.0, 1.0 - abs((t0 + t1) / 2 - peak) / 12.0)
             if t1 - t0 >= COLD_MIN and sc > best_sc:
                 best, best_sc = (t0, t1), sc
+    if best and motion is not None:  # motion = (t0_abs, [mean change per 0.25 s]): the picture must carry the teaser too; slide it onto the busiest COLD_MAX window within 8 s after the words
+        t0m, m = motion
+        step = 0.25
+        n = int(COLD_MAX / step)
+        lo, hi = int((best[0] - t0m) / step), int((best[0] + 8.0 - t0m) / step)
+        cand = [(sum(m[i:i + n]) / n, i) for i in range(max(0, lo), min(hi, len(m) - n))]
+        if cand:
+            _, i = max(cand)
+            ta = t0m + i * step
+            nw = [w for w in cw if ta - 0.05 <= w["s"] and w["e"] <= ta + COLD_MAX]
+            if nw and ta + COLD_AFTER <= e and nw[-1]["e"] - nw[0]["s"] >= COLD_MIN and ta >= s + COLD_AFTER:
+                best = (nw[0]["s"], nw[-1]["e"])
     if best and cuts:  # words come a little before the picture that explains them: start the teaser at the scene change that follows (within 6 s) so the viewer SEES it
         nxt = [c for c in cuts if best[0] <= c <= best[0] + 6.0 and c + COLD_MIN <= e - 1.0]
         if nxt:

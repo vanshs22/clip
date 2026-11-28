@@ -948,3 +948,17 @@ def test_lull_range_finds_the_long_stretch_with_nothing_to_react_to():
     r = design.lull_range({"final_start": s, "final_end": e, "zooms": []}, ws)
     assert r and r[1] - r[0] >= design.LULL_MIN - 1 and r[0] >= 4.0
     assert design.lull_range({"final_start": s, "final_end": e, "zooms": [{"t": t} for t in range(4, int(e - s) - 4, 3)]}, ws) is None
+
+
+def test_cold_open_slides_onto_the_busiest_picture_after_the_surprise_words():
+    from clipper import design
+    ws = words(["so we drive along the road for a long time", "oh wait what is that there", "it is just standing around there doing nothing at all really", "and then the whole thing crashes into the wall loudly"])
+    s, e = ws[0]["s"], ws[-1]["e"] + .3
+    wait = next(w for w in ws if w["w"] == "wait")["s"]
+    m = [1.0] * int((e - s) / 0.25)
+    crash = next(w for w in ws if w["w"] == "crashes")["s"]
+    for i in range(int((crash - s) / 0.25), min(len(m), int((crash - s) / 0.25) + 16)):
+        m[i] = 30.0
+    flat = design.cold_open_range({"final_start": s, "final_end": e}, ws)
+    seen = design.cold_open_range({"final_start": s, "final_end": e}, ws, motion=(s, m))
+    assert flat["a"] <= wait + 0.1 and seen and seen["a"] > flat["a"]  # moved later, onto the crash
