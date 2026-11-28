@@ -453,7 +453,7 @@ def test_auto_style_is_the_default_and_the_result_is_what_gets_rendered(spoken, 
             "judge": {"hook_type": "statistic", "emotion": 5}}
     q = {"preset": "ultrafast", "crf": 28}
     a = R.render_clip(v, clip, tmp_path / "a", ws, info, opts={"quality": q, "src_fp": "x", "profile": "podcast"})
-    b = R.render_clip(v, {**clip, "caption": {"style": "hormozi", "scale": 1.0}}, tmp_path / "b", ws, info, opts={"quality": q, "src_fp": "x", "profile": "podcast"})
+    b = R.render_clip(v, {**clip, "caption": {"style": "highlighter", "scale": 1.0}}, tmp_path / "b", ws, info, opts={"quality": q, "src_fp": "x", "profile": "podcast"})
     assert (tmp_path / "a" / "clip_01.ass").read_text() == (tmp_path / "b" / "clip_01.ass").read_text(), "auto + statistic hook must produce exactly the hormozi captions"
     assert not R.qc(a, clip)[0]
 

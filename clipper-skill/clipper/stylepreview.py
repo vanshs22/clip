@@ -4,7 +4,7 @@ from pathlib import Path
 from . import captions as CAP, platforms, render as R
 from .util import ffmpeg, probe, run
 
-DEFAULT = ["hormozi", "mrbeast", "bold_pop", "karaoke", "tiktok", "gaming_bold", "clean_lower", "cinematic"]
+DEFAULT = ["seam", "kinetic", "highlighter", "comic", "stagedir", "cleanpro", "chat", "karaoke"]
 
 
 def _common_time(cw, names, start, dur, safe):

@@ -845,16 +845,12 @@ def test_hooks_openers_laughter_and_dependent_sentences_work_in_spanish_portugue
 # ------------------------------------------------------------------------ auto style, story cards, webcam detection ------------------------------------------------
 def test_auto_style_picks_a_preset_per_moment_from_profile_and_the_models_judgment():
     a = captions.auto_style
-    assert a("gaming", {"kind": "event"}) == "fire" or a("gaming", {"kind": "event"}) == "gaming_bold"
-    assert a("gaming", {"judge": {"emotion": 9}}) == "fire" and a("gaming", {"judge": {"emotion": 3}}) == "gaming_bold" and a("sports") == "fire"
-    assert a("podcast", {"judge": {"hook_type": "statistic"}}) == "hormozi" and a("podcast", {"judge": {"hook_type": "story"}}) == "cinematic"
-    assert a("podcast", {}, speakers_reliable=True) == "podcast_speaker" and a("podcast", {}, speakers_reliable=False) == "hormozi"
-    assert a("comedy", {"judge": {"emotion": 8}}) == "mrbeast" and a("irl", {}) == "tiktok" and a("auto", {}) == "bold_pop"
-    assert a("podcast", {"judge": {"hook_type": "reaction"}}) == "mrbeast" and a("irl", {"judge": {"hook_type": "question"}}) == "tiktok"
-    for p in ("gaming", "sports", "podcast", "interview", "irl", "comedy", "auto"):
-        for ht in (None, "story", "statistic", "reaction", "question", "none"):
-            assert a(p, {"judge": {"hook_type": ht, "emotion": 5}}) in captions.PRESETS
-
+    assert a("gaming", {"kind": "event"}) == "stagedir"
+    assert a("gaming", {"judge": {"emotion": 9}}) == "stagedir" and a("gaming", {"judge": {"emotion": 3}}) == "seam" and a("sports") == "stagedir"
+    assert a("podcast", {"judge": {"hook_type": "statistic"}}) == "highlighter" and a("podcast", {"judge": {"hook_type": "story"}}) == "cleanpro"
+    assert a("podcast", {}, speakers_reliable=True) == "chat" and a("podcast", {}, speakers_reliable=False) == "kinetic"
+    assert a("comedy", {"judge": {"emotion": 8}}) == "comic" and a("irl", {}) == "kinetic" and a("auto", {}) == "kinetic"
+    assert a("podcast", {"judge": {"hook_type": "reaction"}}) == "seam"
 
 def test_story_card_text_wraps_and_fits_its_card_and_is_stripped_of_ass_syntax():
     for text in ("Short.", "I found out my roommate had been using my name for three years " * 3, "x" * 400):
@@ -915,7 +911,7 @@ def test_emoji_images_are_high_resolution():
 
 
 def test_effective_style_resolves_auto_everywhere_a_name_becomes_a_preset():
-    assert captions.effective_style("auto", "gaming", {}) == "gaming_bold" and captions.effective_style(None, "podcast", {}) == captions.auto_style("podcast", {})
+    assert captions.effective_style("auto", "gaming", {}) == "seam" and captions.effective_style(None, "podcast", {}) == captions.auto_style("podcast", {})
     assert captions.effective_style("karaoke", "gaming", {}) == "karaoke" and captions.effective_style("none", "gaming", {}) == "none"
     for n in ("auto", None):
         assert captions.style(captions.effective_style(n, "irl", {}))

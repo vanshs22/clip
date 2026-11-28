@@ -803,3 +803,28 @@ def test_headline_can_stay_for_the_whole_clip():
     from clipper import captions
     ass = captions.build([], 0.0, captions.style("bold_pop", None), hook="X", hook_dur=20.0)
     assert "0:00:20.00,Hook" in ass
+
+
+def test_designed_caption_styles_are_distinct_and_build_valid_ass():
+    from clipper import captions as C
+    ws = [{"w": w, "s": i * .4, "e": i * .4 + .35, "p": 1} for i, w in enumerate("he really did it wow what a day".split())]
+    looks = set()
+    for n in ("seam", "kinetic", "highlighter", "comic", "chat", "cleanpro", "stagedir"):
+        ass = C.build(ws, 0, n, speaker_at=lambda t: int(t > 1.5))
+        assert ass.count("Dialogue:") >= 2 and "Style: Default," in ass, n
+        looks.add(tuple(sorted((k, str(v)) for k, v in C.style(n).items() if k in ("font", "size", "mode", "pos", "rot", "dim", "hi_outline", "border", "bounce"))))
+    assert len(looks) == 7  # no two designed styles share the same look
+
+
+def test_seam_style_sits_on_the_seam_and_stage_directions_render():
+    from clipper import captions as C
+    ws = [{"w": "wow", "s": 1.0, "e": 1.3, "p": 1}]
+    ass = C.build(ws, 0, "seam", seam_y=800, cues=[{"s": 0.5, "e": 1.5, "text": "*CAUGHT*"}])
+    assert "\\an5\\pos(540,800)" in ass and "*CAUGHT*" in ass and "pos(540,590)" in ass  # cue 210 px above the seam
+
+
+def test_chat_style_alternates_sides_by_speaker():
+    from clipper import captions as C
+    ws = [{"w": "hi", "s": 0.0, "e": 0.3, "p": 1}, {"w": "there", "s": 3.0, "e": 3.3, "p": 1}]
+    ass = C.build(ws, 0, "chat", speaker_at=lambda t: 0 if t < 1 else 1)
+    assert "\\an1" in ass and "\\an3" in ass

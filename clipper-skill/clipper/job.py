@@ -188,7 +188,7 @@ def _by_sentence(c, words, ops):
     c["final_start"], c["final_end"], c["final_words"] = p["final_start"], p["final_end"], p["final_words"]
 
 
-VARIANT_STYLES = ["hormozi", "mrbeast", "bold_pop", "tiktok", "gaming_bold", "karaoke"]
+VARIANT_STYLES = ["seam", "kinetic", "highlighter", "comic", "stagedir", "cleanpro"]
 
 
 def add_variant(j, cid, headline, style=None):

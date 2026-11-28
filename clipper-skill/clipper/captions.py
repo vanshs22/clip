@@ -12,8 +12,18 @@ FONT_FAMILIES = {"Poppins ExtraBold", "Poppins", "Poppins Medium", "Anton", "Beb
 # border: 1 = outline+shadow, 3 = opaque box.  pos: bottom margin (px of 1920); anim: none | pop (scale-in) | fade
 BASE = dict(font="Poppins ExtraBold", size=80, primary=WHITE, hi=YELLOW, outline_color=BLACK, outline=6, shadow=0, border=1, box_color="&H80000000",
             mv=430, words=3, max_chars=0, mode="pop", upper=False, anim="none", bold=0, spacing=0, align=2,
-            hi_outline=None, hi_bord=0, glow=0, glow_color=CYAN, emph=None, emph_scale=112, emoji=0)  # hi_outline+hi_bord = thick coloured outline on the active word = "pill"; glow = blurred copy underneath
+            hi_outline=None, hi_bord=0, glow=0, glow_color=CYAN, emph=None, emph_scale=112, emoji=0,
+            rot=0, bounce=0, dim=None, pos=None)  # rot: alternating tilt (deg); bounce: overshoot % of the pop-in; dim: alpha hex of already-spoken words; pos "seam": centred on the face/game seam  # hi_outline+hi_bord = thick coloured outline on the active word = "pill"; glow = blurred copy underneath
 PRESETS = {
+    # --- the designed set (R9): each is a different look with a job; `auto_style` picks among these
+    "seam":        dict(font="Poppins ExtraBold", size=112, outline=10, words=2, upper=True, mode="pop", anim="pop", bounce=18, hi=YELLOW, emph=CYAN, emoji=1, align=5, pos="seam"),
+    "kinetic":     dict(font="Poppins Bold", size=76, outline=6, words=4, mode="pop", anim="pop", bounce=10, hi=GREEN, dim="&H8C&", emph=YELLOW, mv=470),
+    "highlighter": dict(font="Poppins Bold", size=68, outline=5, words=4, mode="pop", anim="fade", hi=BLACK, hi_outline=YELLOW, hi_bord=12, mv=430),
+    "comic":       dict(font="Poppins ExtraBold", size=98, primary=YELLOW, hi=WHITE, outline=11, shadow=7, words=2, upper=True, mode="pop", anim="pop", bounce=22, rot=4, emph=PINK, mv=470),
+    "chat":        dict(font="Poppins Bold", size=54, outline=16, border=3, box_color="&H00E8A640", words=7, mode="chat", mv=330),
+    "cleanpro":    dict(font="Poppins Medium", size=58, outline=0, shadow=3, words=7, mode="plain", anim="fade", mv=310),
+    "stagedir":    dict(font="Poppins ExtraBold", size=104, outline=10, words=2, upper=True, mode="pop", anim="pop", bounce=16, hi=ORANGE, emph=CYAN, emoji=1, align=5, pos="seam"),
+    # --- older presets (kept so saved jobs and aliases still render; not offered by default)
     "bold_pop":        dict(size=86, outline=7, words=3, upper=True, anim="pop", emph=ORANGE, emoji=1),
     "karaoke":         dict(font="Poppins Bold", size=78, hi=GREEN, outline=6, words=4, mode="karaoke"),
     "clean_lower":     dict(font="Poppins Medium", size=54, outline=3, shadow=1, mv=300, words=7, mode="plain"),
@@ -122,6 +132,9 @@ def overflow(words, p, scale=1.0, safe=None):
 
 
 def _fx(p, dur):
+    if p["anim"] == "pop" and p.get("bounce"):  # overshoot, then settle
+        b = 100 + int(p["bounce"])
+        return rf"{{\fscx65\fscy65\t(0,90,\fscx{b}\fscy{b})\t(90,200,\fscx100\fscy100)}}"
     if p["anim"] == "pop":
         return r"{\fscx70\fscy70\t(0,120,\fscx100\fscy100)}"
     if p["anim"] == "fade":
@@ -131,24 +144,25 @@ def _fx(p, dur):
 
 # ---------------------------------------------------------------------------------------------- per-moment style
 def auto_style(profile, clip=None, speakers_reliable=False):
-    """`--style auto`: choose the caption preset for THIS clip from what it is. Heuristic table, not a measured optimum: change it in one place.
-    Inputs: the content profile, the judge's hook_type/emotion (when the model judged it), whether the speaker map is reliable, and whether it is an event clip."""
+    """`--style auto`: choose the caption look for THIS clip from what it is. Heuristic table, not a measured optimum: change it in one place.
+    seam = streams and reactions (words on the face/game seam); stagedir = events with no speech; kinetic = talk; highlighter = a claim or number;
+    comic = jokes; chat = two people talking (only when the speaker map is reliable); cleanpro = quiet stories."""
     clip = clip or {}
     j = clip.get("judge") or {}
     ht, emo = j.get("hook_type"), j.get("emotion", 0)
-    if clip.get("kind") == "event" or profile in ("gaming", "sports"):
-        return "fire" if (emo >= 8 or profile == "sports") else "gaming_bold"
-    if ht in ("reaction", "action") or (profile == "comedy" and emo >= 7):
-        return "mrbeast"
-    if ht == "story":
-        return "cinematic"
+    if clip.get("kind") == "event":
+        return "stagedir"
+    if profile in ("gaming", "sports"):
+        return "stagedir" if emo >= 8 or profile == "sports" else "seam"
+    if profile == "comedy" or ht == "reaction":
+        return "comic" if emo >= 7 else "seam"
     if ht in ("statistic", "bold_claim", "contrast"):
-        return "hormozi"
-    if ht in ("question", "cliffhanger") or profile in ("irl", "comedy"):
-        return "tiktok"
-    if profile in ("podcast", "interview"):
-        return "podcast_speaker" if speakers_reliable else "hormozi"
-    return "bold_pop"
+        return "highlighter"
+    if ht == "story":
+        return "cleanpro"
+    if profile in ("podcast", "interview") and speakers_reliable:
+        return "chat"
+    return "kinetic"
 
 
 def effective_style(name, profile="", clip=None, speakers_reliable=False):
@@ -315,7 +329,7 @@ def card_lines(text, height):
     return lines, 40
 
 
-def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=None, speaker_at=None, hook=None, progress=None, cap=None, card=None, safe=None, hook_y=None, hook_dur=3.0):
+def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=None, speaker_at=None, hook=None, progress=None, cap=None, card=None, safe=None, hook_y=None, hook_dur=3.0, seam_y=None, cues=None):
     """words: only the clip's words (absolute times; "i" = transcript index if known). start: clip start in source time. speaker_at(t) -> speaker index or None.
     hook: headline text shown in a box at the top for the first 3 s. progress: clip duration in s -> a thin bar along the bottom that fills over the clip.
     cap: the clip's caption dict (emphasis/emoji flags and the model's edits)."""
@@ -335,17 +349,27 @@ def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=Non
         "Style: Card,Poppins ExtraBold,60,&H00141414,&H00141414,&H00141414,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,96,96,0,1",
         "", "[Events]", "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text",
     ]
+    seam = int(seam_y or H * 0.43)  # y (px of 1920) of the face/game seam: where `pos == "seam"` captions sit
+    n_ev = [0]
+    lines.insert(lines.index("", lines.index("[V4+ Styles]")), f"Style: Cue,Poppins ExtraBold,58,{WHITE},{WHITE},&H00101010,&H00000000,1,1,0,0,100,100,0,0,3,14,0,5,60,60,0,1")
     ec = p["emph"] or (p["hi"] if p["hi"] != p["primary"] else YELLOW)
     reset = f"{{\\c{p['primary']}&\\3c{ocol}&\\bord{p['outline']}\\fscx100\\fscy100}}"
 
     def ev(a, b, body):
+        n_ev[0] += 1
+        if p["pos"] == "seam":
+            body = f"{{\\an5\\pos({W // 2},{seam - y_offset})}}" + body
+        if p["rot"]:
+            body = f"{{\\frz{p['rot'] if n_ev[0] % 2 else -p['rot']}}}" + body
         if p["glow"]:  # blurred, thicker copy underneath the crisp text
             lines.append(f"Dialogue: 0,{_t(a)},{_t(b)},Default,,0,0,0,,{{\\blur9\\bord{p['outline'] + 10}\\3c{p['glow_color']}&}}{body}")
         lines.append(f"Dialogue: 1,{_t(a)},{_t(b)},Default,,0,0,0,,{body}")
 
-    def piece(w, active=False):
+    def piece(w, active=False, spoken=False):
         """One word as ASS text: the active word (pop mode) gets the highlight, an emphasised word the emphasis colour and a small zoom; both = highlight + zoom."""
         t = w["_t"]
+        if spoken and p["dim"] and not w["_em"]:
+            return f"{{\\alpha{p['dim']}}}{t}{{\\alpha&H00&}}"
         if not (active or w["_em"]):
             return t
         col = p["hi"] if active else ec
@@ -356,7 +380,11 @@ def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=Non
     for ch in chunks(cw, p, scale, safe):
         t0, t1 = ch[0]["s"] - start, ch[-1]["e"] - start
         fx = _fx(p, t1 - t0)
-        if p["mode"] in ("plain", "speaker"):
+        if p["mode"] == "chat":  # speech bubbles: speaker A left/blue, speaker B right/grey; one bubble per chunk
+            k = speaker_at(ch[0]["s"]) if speaker_at else None
+            right = bool(k)
+            lines.append(f"Dialogue: 1,{_t(t0)},{_t(t1)},Default,,0,0,0,,{{\\an{3 if right else 1}\\3c{'&H00555555' if right else p['box_color']}\\bord{p['outline']}}}{fx}" + " ".join(w["_t"] for w in ch))
+        elif p["mode"] in ("plain", "speaker"):
             col = ""
             if p["mode"] == "speaker" and speaker_at:
                 k = speaker_at(ch[0]["s"])
@@ -368,8 +396,13 @@ def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=Non
             for k, w in enumerate(ch):
                 a = w["s"] - start
                 b = (ch[k + 1]["s"] - start) if k + 1 < len(ch) else t1
-                body = " ".join(x["_t"] for x in ch[:k + 1]) if p["mode"] == "type" else " ".join(piece(x, j == k) for j, x in enumerate(ch))
+                body = " ".join(x["_t"] for x in ch[:k + 1]) if p["mode"] == "type" else " ".join(piece(x, j == k, j < k) for j, x in enumerate(ch))
                 ev(a, max(b, a + 0.05), (fx if k == 0 else "") + body)
+    for cu in cues or []:  # stage directions ("*CAUGHT*"): a dark pill above the captions for the beat; times are source time like words
+        a, b = max(0.0, cu["s"] - start), max(0.0, cu["e"] - start)
+        if b > a:
+            txt = _clean(str(cu["text"]))
+            lines.append(f"Dialogue: 3,{_t(a)},{_t(b)},Cue,,0,0,0,,{{\\an5\\pos({W // 2},{seam - y_offset - 210})\\fad(80,120)\\fscx80\\fscy80\\t(0,120,\\fscx100\\fscy100)}}{txt}")
     if card:  # story-card layout: a white rounded card in the top strip, the text in it (whole clip, under the captions)
         text, y1, dur_c = card
         cl, csz = card_lines(text, y1 - 150)
