@@ -757,7 +757,7 @@ def _speakers(j, o):
     jsave(j.p("speakers.json"), spk)
 
 
-QUALITY = {"draft": {"crf": 28, "preset": "veryfast"}, "normal": {"crf": 20, "preset": "medium"}, "high": {"crf": 17, "preset": "slow"}}
+QUALITY = {"draft": {"crf": 28, "preset": "veryfast"}, "normal": {"crf": 20, "preset": "medium"}, "high": {"crf": 17, "preset": "slow", "fps": None}}
 
 
 def render_variant(j, c, **change):

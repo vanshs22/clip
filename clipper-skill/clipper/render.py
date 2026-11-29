@@ -20,7 +20,7 @@ ENC_ARGS = {
 }
 
 
-RENDER_REV = 2  # bump when caption/filter output changes: the cache key is built from inputs only, so a code fix alone left stale renders in place
+RENDER_REV = 3  # bump when caption/filter output changes: the cache key is built from inputs only, so a code fix alone left stale renders in place
 
 def _test_encode(enc):
     """A real 0.2 s test encode: an encoder that is merely listed (no GPU, wrong driver) fails here, not mid-render."""
@@ -264,7 +264,22 @@ def render_workers():
         return 2 if (encoder() != "libx264" or (os.cpu_count() or 1) >= 16) else 1
 
 
-def _tightened(src, clip, out_dir, words, cuts):
+def fps_cap(draft, opts):
+    """Output frame-rate ceiling: 30 for drafts and normal quality (half the frames of a 60 fps source = about half the render time; platforms re-encode anyway); `quality high`
+    sets fps None = keep the source rate (up to its own)."""
+    q = (opts or {}).get("quality") or {}
+    return 30 if draft else q.get("fps", 30)
+
+
+def _cap_expr(src, cap):
+    """'fps=30,' when the source is faster than the cap, else ''."""
+    try:
+        return f"fps={cap}," if cap and probe(src)["fps"] > cap + 1 else ""
+    except Exception:
+        return ""
+
+
+def _tightened(src, clip, out_dir, words, cuts, cap=30):
     """Cut the clip's dead air into an intermediate file (full source resolution, near-lossless, cached) -> (path, clip', words', cuts') for a normal render of
     it, or None when there is nothing worth removing (under 0.4 s). Clip', words' and cuts' are on the new, shorter clock."""
     s, e = clip["final_start"], clip["final_end"]
@@ -280,8 +295,8 @@ def _tightened(src, clip, out_dir, words, cuts):
             old.unlink()
         ex = extras.kept_expr(rem, s, e)
         r = run([ffmpeg(), "-hide_banner", "-y", "-v", "error", "-ss", f"{s:.3f}", "-t", f"{e - s:.3f}", "-i", os.path.abspath(src), "-filter_complex",
-                 f"[0:v]select='{ex}',setpts=N/FRAME_RATE/TB[v];[0:a]aselect='{ex}',asetpts=N/SR/TB[a]", "-map", "[v]", "-map", "[a]",
-                 "-c:v", "libx264", "-preset", "ultrafast", "-crf", "14", "-c:a", "aac", "-b:a", "256k", str(tmp)], timeout=1800)
+                 f"[0:v]{_cap_expr(src, cap)}select='{ex}',setpts=N/FRAME_RATE/TB[v];[0:a]aselect='{ex}',asetpts=N/SR/TB[a]", "-map", "[v]", "-map", "[a]",
+                 "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-c:a", "aac", "-b:a", "256k", str(tmp)], timeout=1800)
         if r.returncode:
             tmp.unlink(missing_ok=True)
             note_skipped("tighten", "ffmpeg could not build the tightened intermediate; rendered without jump cuts")
@@ -301,7 +316,7 @@ def _tightened(src, clip, out_dir, words, cuts):
     return str(tmp), c2, w2, [round(fn(c), 3) for c in cuts if s < c < e and not any(g0 <= c <= g1 for g0, g1 in rem)]
 
 
-def _cold_opened(src, clip, out_dir, words, cuts):
+def _cold_opened(src, clip, out_dir, words, cuts, cap=30):
     """Prepend the payoff beat clip['cold_open'] = {a, b} (source seconds on THIS clip's clock) to the clip in an intermediate file: teaser, then the whole clip from
     its start. -> (path, clip', words', cuts') on the new clock (flip at clip'['cold_flip']), or None. Words, zooms and cues are shifted; the teaser's words are repeated."""
     co = clip.get("cold_open") or {}
@@ -315,11 +330,11 @@ def _cold_opened(src, clip, out_dir, words, cuts):
             old.unlink()
         has_a = probe(src)["audio"]
         ra, rb, rd = a - s, b - s, e - s   # the input is opened at s, so trims are relative to it
-        fc = (f"[0:v]trim={ra:.3f}:{rb:.3f},setpts=PTS-STARTPTS[v0];[0:v]trim=0:{rd:.3f},setpts=PTS-STARTPTS[v1];" +
+        fc = (f"[0:v]{_cap_expr(src, cap)}split[va][vb];[va]trim={ra:.3f}:{rb:.3f},setpts=PTS-STARTPTS[v0];[vb]trim=0:{rd:.3f},setpts=PTS-STARTPTS[v1];" +
               (f"[0:a]atrim={ra:.3f}:{rb:.3f},asetpts=PTS-STARTPTS,afade=t=out:st={max(0, T - 0.04):.3f}:d=0.04[a0];[0:a]atrim=0:{rd:.3f},asetpts=PTS-STARTPTS[a1];"
                "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]" if has_a else "[v0][v1]concat=n=2:v=1:a=0[v]"))
         r = run([ffmpeg(), "-hide_banner", "-y", "-v", "error", "-ss", f"{s:.3f}", "-t", f"{rd:.3f}", "-i", os.path.abspath(src), "-filter_complex", fc, "-map", "[v]"] +
-                (["-map", "[a]"] if has_a else []) + ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "14"] + (["-c:a", "aac", "-b:a", "256k"] if has_a else []) + [str(tmp)], timeout=1800)
+                (["-map", "[a]"] if has_a else []) + ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "16"] + (["-c:a", "aac", "-b:a", "256k"] if has_a else []) + [str(tmp)], timeout=1800)
         if r.returncode:
             tmp.unlink(missing_ok=True)
             note_skipped("cold_open", "ffmpeg could not build the cold-open intermediate; rendered without it")
@@ -345,12 +360,12 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
         words = [{**w, "nocap": True} if any(a <= w["s"] < b for a, b in sp) else w for w in words]
         clip = {**clip, "nocaps": None, "nocaps_key": digest(sp)}
     if (clip.get("tighten") or clip.get("skips")) and probe(src)["audio"]:  # opt-in jump cuts: render from an intermediate without the long pauses, times remapped
-        t = _tightened(src, clip, out_dir, words, cuts)
+        t = _tightened(src, clip, out_dir, words, cuts, fps_cap(draft, opts))
         if t:
             tsrc, clip2, words2, cuts2 = t
             return render_clip(tsrc, clip2, out_dir, words2, probe(tsrc), draft, force, cuts=cuts2, spk=None, opts=opts)
     if clip.get("cold_open"):  # payoff first, then rewind: after the jump cuts, on the same (shorter) clock
-        t = _cold_opened(src, clip, out_dir, words, cuts)
+        t = _cold_opened(src, clip, out_dir, words, cuts, fps_cap(draft, opts))
         if t:
             tsrc, clip2, words2, cuts2 = t
             return render_clip(tsrc, clip2, out_dir, words2, probe(tsrc), draft, force, cuts=cuts2, spk=None, opts=opts)
@@ -363,7 +378,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
     sfile = opts.get("style_file")
     spec = {k: clip.get(k) for k in ("final_start", "final_end", "layout", "zoom", "zooms", "focus_x", "id", "broll", "music", "audio", "upscale", "interpolate",
                                      "regions", "pct", "swap", "filler", "headline", "headline_full", "cold_open", "cold_flip", "skips", "av_lag", "hook_style", "nocaps_key", "cam_sr", "progress", "card", "sfx", "tight_key")}
-    spec.update(style=sty, cap=cap, emoji_v=1, render_rev=RENDER_REV, style_file=sha256_file(sfile) if sfile and Path(sfile).is_file() else None, draft=draft,
+    spec.update(style=sty, cap=cap, emoji_v=1, render_rev=RENDER_REV, fps_cap=fps_cap(draft, opts), style_file=sha256_file(sfile) if sfile and Path(sfile).is_file() else None, draft=draft,
                 src=opts.get("src_fp"), logo=opts.get("logo"), fade=opts.get("fade"), platform=opts.get("platform"), cap_v=2, quality=opts.get("quality"), intro=opts.get("intro"), outro=opts.get("outro"),
                 reliable_spk=bool((spk or {}).get("reliable")))
     out = out_dir / f"clip_{clip['id']:02d}{'_draft' if draft else ''}_{digest(spec)}.mp4"
@@ -475,10 +490,16 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
     mus = clip.get("music") if clip.get("music") and os.path.exists(clip["music"]["file"]) else None
     if mus:
         extra += ["-stream_loop", "-1", "-i", mus["file"]]
+    cap = fps_cap(draft, opts)
+    capped = bool(cap and vinfo["fps"] > cap + 1)
+    vinfo_in = vinfo
+    if capped:
+        vinfo = {**vinfo, "fps": cap}  # the layout canvases run at the capped rate too, or the overlay would duplicate frames back up to 60 fps
     vf = vfilter(vinfo, layout, fx, ass, clip.get("zoom"), *((540, 960) if draft else (W, H)),
                  zooms=zooms, sharp=low, split=split, broll=broll, logo=logo, fade=dur if opts.get("fade") else None, lay=lay, emojis=emo, first_emoji=first_emoji, pip=pip)
-    if draft:  # previews do not need 60 fps: halve every per-frame cost (crop, scale, blur, captions) by dropping frames at the very start of the graph
-        vf = vf.replace("[0:v]", "[0:v]fps=30,", 1)
+    if capped:  # drop frames at the very start of the graph: every per-frame cost (crop, scale, blur, captions, encode) halves for a 60 fps source
+        vf = vf.replace("[0:v]", f"[0:v]fps={cap},", 1)
+        vinfo = vinfo_in
     sfx = []
     if clip.get("sfx") and info["audio"] and not draft:  # opt-in, sparing: see extras.sfx_events
         base = first_emoji + len(emo) + (1 if mus else 0)
