@@ -87,6 +87,8 @@ class Job:
             if st in seen:
                 continue
             seen.add(st)
+            if st == "render" and self.p(ART[st]).exists():  # `render --clips`: the clips not being re-rendered keep their last file
+                shutil.copyfile(self.p(ART[st]), self.p("render.prev.json"))
             if st == "select" and self.p(ART[st]).exists():  # keep the user's/model's per-clip edits: _select carries them over to the same clips by key
                 shutil.copyfile(self.p(ART[st]), self.p("plan.prev.json"))
             self.p(ART[st]).unlink(missing_ok=True)
@@ -169,7 +171,7 @@ def run(j, stop_after="qc", log=print):
 
 EDIT_KEYS = {"captions_trust", "music_entry", "design", "tighten", "sfx", "caption_y", "start_sentences", "end_sentences", "complete", "start_shift", "end_shift", "captions", "caption_scale", "zoom", "layout", "focus_x", "drop", "broll_dir", "no_broll", "music",
              "music_db", "audio", "upscale", "interpolate", "zooms_clear", "zoom_add", "logo", "fade", "regions", "pct", "swap", "filler", "hook", "progress",
-             "caption_edits", "caption_emoji", "caption_emphasis", "layout_proposal", "headline_full", "cold_open", "skip", "av_lag", "hook_style", "nocaps", "layout_approve", "layout_reject", "card"}
+             "caption_edits", "caption_emoji", "caption_emphasis", "layout_proposal", "headline_full", "cold_open", "skip", "av_lag", "hook_style", "nocaps", "cam_sr", "layout_approve", "layout_reject", "card"}
 
 
 def _music_from(m):
@@ -480,6 +482,8 @@ def edit_clip(j, cid, ops):
             if b_rel - a_rel < 0.3:
                 raise SystemExit("nocaps: that range is under 0.3 s")
             c["nocaps"] = (c.get("nocaps") or []) + [{"a": round(c["final_start"] + a_rel, 3), "b": round(c["final_start"] + b_rel, 3)}]
+    if "cam_sr" in ops:  # super-resolve the facecam region only (clipper/sr.py): slow on CPU (~0.7 s per cam frame at 12 fps), looked at before delivery
+        c["cam_sr"] = ops["cam_sr"] == "on"
     if "hook_style" in ops:  # "card" = white rounded card with black text; "box" (default) = the red headline box
         c["hook_style"] = None if ops["hook_style"] in ("box", "", None) else ops["hook_style"]
     if "av_lag" in ops:  # measured picture/sound skew in seconds (clipper verify); 0 clears it
@@ -690,7 +694,7 @@ def auto_zoom(c, layout):
     return [{"t": round(t, 2), "dur": 2.0, "amt": 1.12}] if ok else []
 
 
-CARRY = ("captions_trust", "caption", "layout", "regions", "pct", "swap", "filler", "layout_proposal", "headline", "headline_full", "cold_open", "skips", "av_lag", "hook_style", "nocaps", "card", "progress", "zoom", "focus_x", "dropped", "broll", "music", "audio", "interpolate", "logo", "fade")
+CARRY = ("captions_trust", "caption", "layout", "regions", "pct", "swap", "filler", "layout_proposal", "headline", "headline_full", "cold_open", "skips", "av_lag", "hook_style", "nocaps", "cam_sr", "card", "progress", "zoom", "focus_x", "dropped", "broll", "music", "audio", "interpolate", "logo", "fade")
 
 
 def _select(j, o):
@@ -773,6 +777,12 @@ def _render(j, o):
           "quality": QUALITY.get(o.get("quality", "normal"), QUALITY["normal"])}
     out, log = {}, []
     todo = [c for c in plan["clips"] if not c.get("dropped")]
+    only = {int(x) for x in (o.get("render_only") or [])}
+    if only:  # render just these clips; the others keep their previous render (same draft/final kind) so qc and the critics still see every clip
+        prev = jload(j.p("render.prev.json")) or {}
+        if bool(prev.get("draft")) == bool(o["draft"]):
+            out = {int(k): v for k, v in (prev.get("files") or {}).items() if int(k) not in only and Path(v).is_file()}
+        todo = [c for c in todo if c["id"] in only]
 
     def one(c):
         try:

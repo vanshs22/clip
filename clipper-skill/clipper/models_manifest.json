@@ -74,5 +74,15 @@
   "version": "main@validated",
   "dest": "ecapa/label_encoder.ckpt",
   "needed_for": "who-is-speaking voice clustering"
+ },
+ "realesr-general-x4v3.onnx": {
+  "url": "https://huggingface.co/thisismert/real-esrgan-onnx/resolve/main/onnx/realesr-general-x4v3.onnx",
+  "sha256": "5518a106453e751655edc12f208973207ab8355d0cafc1816b8a9041b01810dd",
+  "size": 4866418,
+  "license": "BSD-3-Clause (Real-ESRGAN)",
+  "version": "general-x4v3",
+  "dest": "realesr-general-x4v3.onnx",
+  "needed_for": "opt-in super-resolution of the facecam region only (clipper/sr.py)",
+  "mirrors": []
  }
 }

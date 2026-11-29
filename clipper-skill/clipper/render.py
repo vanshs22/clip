@@ -131,7 +131,7 @@ def vfilter(info, layout, fx, ass, zoom, w=W, h=H, zooms=(), sharp=False, split=
                 f"[p]crop=ih:ih:'(iw-ih)*clip((({other})-{sq / 2:.4f})/{max(1 - sq, 0.01):.4f},0,1)':0,scale={d}:{d}:{sc},setsar=1,format=yuva420p,"
                 f"geq=lum='p(X,Y)':cb='p(X,Y)':cr='p(X,Y)':a='if(lte(hypot(X-{d / 2},Y-{d / 2}),{d / 2}),255,0)'[pp];[mm][pp]overlay={int(w * .62)}:{int(h * .06)}:format=auto[base]")
     elif lay:
-        base = layouts.graph(layout, lay.get("regions"), w, h, info["fps"], lay.get("pct"), lay.get("swap"), lay.get("filler_idx"), sc)
+        base = layouts.graph(layout, lay.get("regions"), w, h, info["fps"], lay.get("pct"), lay.get("swap"), lay.get("filler_idx"), sc, lay.get("cam_idx"), lay.get("cam_up"))
     elif layout == "fit":
         base = (f"[0:v]split[a][b];[a]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=30:5[bg];"
                 f"[b]scale={w}:-2:{sc}[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2{z}[base]")
@@ -362,7 +362,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
         sty = "none"
     sfile = opts.get("style_file")
     spec = {k: clip.get(k) for k in ("final_start", "final_end", "layout", "zoom", "zooms", "focus_x", "id", "broll", "music", "audio", "upscale", "interpolate",
-                                     "regions", "pct", "swap", "filler", "headline", "headline_full", "cold_open", "cold_flip", "skips", "av_lag", "hook_style", "nocaps_key", "progress", "card", "sfx", "tight_key")}
+                                     "regions", "pct", "swap", "filler", "headline", "headline_full", "cold_open", "cold_flip", "skips", "av_lag", "hook_style", "nocaps_key", "cam_sr", "progress", "card", "sfx", "tight_key")}
     spec.update(style=sty, cap=cap, emoji_v=1, render_rev=RENDER_REV, style_file=sha256_file(sfile) if sfile and Path(sfile).is_file() else None, draft=draft,
                 src=opts.get("src_fp"), logo=opts.get("logo"), fade=opts.get("fade"), platform=opts.get("platform"), cap_v=2, quality=opts.get("quality"), intro=opts.get("intro"), outro=opts.get("outro"),
                 reliable_spk=bool((spk or {}).get("reliable")))
@@ -438,7 +438,8 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
         a0 = ss if inp == os.path.abspath(src) else 0.0
         inp = str(upscale.interpolate_clip(inp, a0, a0 + dur, out_dir, vinfo["fps"]))
         ss, vinfo = 0.0, probe(inp)
-    clip["warn"] = (["low_res_source"] if low else []) + (["captions_withheld_unreliable_transcript"] if skip_caps else [])
+    clip["warn"] = (["low_res_source"] if low else []) + (["captions_withheld_unreliable_transcript"] if skip_caps else []) + \
+                   ([f"cam_enlarged_{lay['cam_up']}x"] if lay and (lay.get("cam_up") or 0) > 1.8 and not lay.get("cam_idx") else [])
     enc = encoder()
     qual = {"preset": "veryfast", "crf": 28} if draft else (opts.get("quality") or {"preset": "medium", "crf": 20})
     extra, broll = [], [b for b in clip.get("broll") or [] if b["t"] + b["dur"] <= dur and os.path.exists(b["file"])]
@@ -450,7 +451,25 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
     if lay and layout in FILLER:
         lay["filler_idx"] = 1 + len(broll) + (1 if logo else 0)
         extra += ["-stream_loop", "-1", "-i", filler]
-    first_emoji = 1 + len(broll) + (1 if logo else 0) + (1 if lay and layout in FILLER else 0)
+    cam_extra = 0
+    if lay and (clip.get("regions") or {}).get("cam"):  # how much the webcam is enlarged: source pixels of the cam box vs the pixels it fills in the output
+        slot = next((sl for sl in layouts.slots(layout, clip.get("pct"), bool(clip.get("swap"))) if sl[0] == "cam"), None)
+        if slot:
+            out_w = slot[1][2] * W
+            lay["cam_up"] = round(out_w / max(1.0, vinfo["width"] * clip["regions"]["cam"][2]), 2)
+    if clip.get("cam_sr") and not draft and lay and (clip.get("regions") or {}).get("cam"):  # opt-in: a super-resolved facecam crop replaces the soft Lanczos enlargement
+        from . import sr
+        if sr.available():
+            try:
+                cp = sr.cam_clip(inp, ss, dur, clip["regions"]["cam"], out_dir, ffmpeg(), float(vinfo["fps"]))
+                lay["cam_idx"] = 1 + len(broll) + (1 if logo else 0) + (1 if layout in FILLER else 0)
+                extra += ["-i", str(cp)]
+                cam_extra = 1
+            except RuntimeError as e:
+                note_skipped("cam super-resolution", str(e)[:140] + " (normal crop used)")
+        else:
+            note_skipped("cam super-resolution", "onnxruntime or the model is missing (clipper models): normal crop used")
+    first_emoji = 1 + len(broll) + (1 if logo else 0) + (1 if lay and layout in FILLER else 0) + cam_extra
     for x in emo:
         extra += ["-loop", "1", "-i", x["file"]]
     mus = clip.get("music") if clip.get("music") and os.path.exists(clip["music"]["file"]) else None

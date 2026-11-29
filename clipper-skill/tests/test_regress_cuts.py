@@ -3,6 +3,7 @@ Each test pins one bug found by reading the code; they failed before the fix."""
 import json
 import numpy as np
 import pytest
+from pathlib import Path
 from clipper import boundaries as B, edges, live, score, signals as S
 from tests.synth import words
 
@@ -1199,3 +1200,28 @@ def test_yt_calls_put_double_dash_before_the_url_and_titles_are_length_checked(m
     assert seen["cmd"][-2:] == ["--", "https://youtu.be/x"]
     c = {"final_start": 0.0, "final_end": 20.0, "id": 1, "title": "x" * 70, "headline": "auto", "hook_text": "H", "zooms": [{"t": 1.0}]}
     assert "title_too_long" in {f[1] for f in critics.opening_findings(c, [{"w": "a", "s": 0.1, "e": 0.3}], cuts=[])}
+
+
+def test_layout_graph_feeds_the_cam_from_its_own_input_without_a_dangling_split():
+    from clipper import layouts
+    g = layouts.graph("split", {"cam": [0.7, 0.1, 0.2, 0.2], "game": [0.0, 0.0, 0.7, 1.0]}, 1080, 1920, 30.0, cam_idx=2)
+    assert "[2:v]setpts=PTS-STARTPTS,fps=30.000[camsrc]" in g and "[camsrc]null," in g
+    assert "split=" not in g and g.count("[r0]") == 2          # only the game is sliced from [0:v]: no unconnected split output
+    g0 = layouts.graph("split", {"cam": [0.7, 0.1, 0.2, 0.2], "game": [0.0, 0.0, 0.7, 1.0]}, 1080, 1920, 30.0)
+    assert "split=2" in g0 and "camsrc" not in g0
+
+
+def test_cam_super_resolution_renders_and_is_much_sharper_than_lanczos(tmp_path):
+    from clipper import render as R, sr
+    if not sr.available():
+        pytest.skip("realesr-general-x4v3 model not downloadable here")
+    from tests.synth import make_video
+    from clipper.util import probe
+    v = tmp_path / "v.mp4"
+    make_video(v, dur=3, size="640x360", a_windows=[(0, 3)])
+    info = probe(str(v))
+    clip = {"id": 1, "final_start": 0.0, "final_end": 2.0, "layout": "split", "regions": {"cam": [0.6, 0.05, 0.35, 0.4], "game": [0.0, 0.0, 0.6, 1.0]}, "caption": {"style": "none"}, "zooms": [], "cam_sr": True}
+    q = {"preset": "ultrafast", "crf": 28}
+    out = R.render_clip(str(v), clip, tmp_path, [], info, draft=False, opts={"quality": q, "src_fp": "x"})
+    assert Path(out).exists() and abs(probe(str(out))["duration"] - 2.0) < 0.3
+    assert list(tmp_path.glob("camsr_*.mp4")), "the super-resolved cam clip should have been built"

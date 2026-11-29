@@ -83,11 +83,11 @@ def slots(layout, pct=None, swap=False):
     return out
 
 
-def graph(layout, regions, w, h, fps, pct=None, swap=False, filler_idx=None, sc="flags=lanczos"):
+def graph(layout, regions, w, h, fps, pct=None, swap=False, filler_idx=None, sc="flags=lanczos", cam_idx=None, cam_up=None):
     """filter_complex fragment: [0:v] (+ [filler_idx:v]) -> [base]."""
     even = lambda v: max(2, int(round(v / 2)) * 2)
     sl = slots(layout, pct, swap and layout in SWAPPABLE)
-    src = [r for r, _, _ in sl if r not in ("filler", "card")]
+    src = [r for r, _, _ in sl if r not in ("filler", "card") and not (r == "cam" and cam_idx)]  # a cam fed by its own (super-resolved) input does not need a slice of [0:v]
     n = len(src)
     # setpts first: a source whose first frame is stamped after 0 (stream-copied cuts, seeks: 0.02 s is enough) made the black canvas below emit frame 0 alone = a black flash on every layout
     g = [f"[0:v]setpts=PTS-STARTPTS,split={n}" + "".join(f"[r{i}]" for i in range(n))] if n > 1 else (["[0:v]setpts=PTS-STARTPTS[r0]"] if n == 1 else [])
@@ -104,15 +104,26 @@ def graph(layout, regions, w, h, fps, pct=None, swap=False, filler_idx=None, sc=
         else:
             box = (regions or {}).get(r) or [0, 0, 1, 1]
             cr = f"crop=iw*{box[2]:.4f}:ih*{box[3]:.4f}:iw*{box[0]:.4f}:ih*{box[1]:.4f}"
+            own = bool(r == "cam" and cam_idx)
+            il = "camsrc" if own else f"r{k}"   # the input label of this region: its own (super-resolved) input, or the next slice of [0:v]
+            if own:  # the cam region already IS the whole input: no crop, frames repeated up to the output rate
+                cr = "null"
+                g.append(f"[{cam_idx}:v]setpts=PTS-STARTPTS,fps={fps:.3f}[camsrc]")
+            if r == "cam" and cam_up and cam_up > 1.3 and not own:  # an enlarged webcam: denoise BEFORE the (single) Lanczos scale so blocking is not amplified, then a measured sharpen
+                cr += ",hqdn3d=1.2:1.2:2:2"
+                post = f",cas={min(0.8, 0.25 + 0.2 * cam_up):.2f}"
+            else:
+                post = ""
             if hh:  # fixed rect: zoom to fill
-                g.append(f"[r{k}]{cr},scale={even(ww * w)}:{even(hh * h)}:force_original_aspect_ratio=increase:{sc},crop={even(ww * w)}:{even(hh * h)},setsar=1[{lab}]")
+                g.append(f"[{il}]{cr},scale={even(ww * w)}:{even(hh * h)}:force_original_aspect_ratio=increase:{sc},crop={even(ww * w)}:{even(hh * h)},setsar=1{post}[{lab}]")
             elif shape == SQ:  # round cut-out, diameter = ww of the frame
                 d = even(ww * w)
-                g.append(f"[r{k}]{cr},crop='min(iw,ih)':'min(iw,ih)',scale={d}:{d}:{sc},setsar=1,format=yuva420p,"
+                g.append(f"[{il}]{cr},crop='min(iw,ih)':'min(iw,ih)',scale={d}:{d}:{sc},setsar=1{post},format=yuva420p,"
                          f"geq=lum='p(X,Y)':cb='p(X,Y)':cr='p(X,Y)':a='if(lte(hypot(X-{d / 2},Y-{d / 2}),{d / 2}),255,0)'[{lab}]")
             else:  # overlay keeps the region's aspect
-                g.append(f"[r{k}]{cr},scale={even(ww * w)}:-2:{sc},setsar=1[{lab}]")
-            k += 1
+                g.append(f"[{il}]{cr},scale={even(ww * w)}:-2:{sc},setsar=1{post}[{lab}]")
+            if not own:
+                k += 1
         nxt = "base" if j == len(sl) - 1 else f"c{j + 1}"
         g.append(f"[{cur}][{lab}]overlay={int(x * w)}:{int(y * h)}:format=auto[{nxt}]")
         cur = nxt
