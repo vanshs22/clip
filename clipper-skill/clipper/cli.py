@@ -486,7 +486,8 @@ def cmd_viral(a):
     ren = jload(j.p("render.json")) or {"files": {}}
     clips = [c for c in plan["clips"] if not c.get("dropped")]
     def wtxt(c):
-        wf = Path((ren.get("files") or {}).get(str(c["id"])) or "").with_name(f"clip_{c['id']:02d}.words.json")
+        f = (ren.get("files") or {}).get(str(c["id"]))
+        wf = Path(f).with_name(f"clip_{c['id']:02d}.words.json") if f else Path("/nonexistent")
         return " ".join(w["w"] for w in json.loads(wf.read_text())) if wf.exists() else c.get("text", "")
     if a.critic:
         sub = json.loads(Path(a.critic).read_text())
@@ -506,6 +507,9 @@ def cmd_viral(a):
         for c in clips:
             f = (ren.get("files") or {}).get(str(c["id"]))
             png = j.p("review", "attention", f"clip_{c['id']:02d}.png")
+            if not f or not Path(png).exists():  # a clip that was never rendered/reviewed has nothing to show a critic
+                print(f"--- clip {c['id']}: skipped (render it and run `clipper attention {j.id} {c['id']}` first)\n")
+                continue
             print(f"--- clip {c['id']} (give a FRESH sub-agent ONLY this text and the image {png}; store its JSON with: clipper viral {j.id} --clip {c['id']} --critic FILE)\n{VC.critic_packet(c, png, wtxt(c))}\n")
         return
     pairs = jload(j.p("review", "viral", "pairs.json")) or {}

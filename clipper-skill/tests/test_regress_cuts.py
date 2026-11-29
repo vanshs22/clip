@@ -1483,3 +1483,10 @@ def test_two_people_unknown_speaker_crop_does_not_split_them_at_the_centre(monke
     monkeypatch.setattr(speaker, "analyze", lambda *a, **k: an(0.55, 0.40))     # they fit together: aim at the midpoint
     kf, _ = R.shot_framing("x.mp4", 0, 5, 0)
     assert abs(kf[0][1] - 0.475) < 0.01
+
+
+def test_critic_packet_names_the_real_headline_text():
+    """Real finding: headline 'auto' was printed as the headline, so the critic judged a hook it could not read."""
+    from clipper import viralcard as VC
+    t = VC.critic_packet({"headline": "auto", "hook_text": "CAN'T RIDE A BIKE?", "final_start": 0, "final_end": 20, "title": "x"}, "x.png", "words")
+    assert "CAN'T RIDE A BIKE?" in t and "on screen: auto" not in t

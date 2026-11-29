@@ -68,6 +68,6 @@ def critic_packet(c, strip_png, words_text):
     dur = c["final_end"] - c["final_start"]
     return (f"You are a skeptical editor for short-form video. Your job is to find reasons this clip will FAIL. Do not be polite.\n"
             f"Clip length {dur:.0f}s. Image: one frame per second (first 3 s every 0.25 s): {strip_png}\nWords on screen: {words_text}\n"
-            f"Headline on screen: {c.get('headline') or c.get('hook_text') or '(none)'}\n"
+            f"Headline on screen: {(c.get('hook_text') or c.get('title') or '(none)') if c.get('headline') in (True, 'auto') else (c.get('headline') or '(none)')}\n"
             f"Answer as JSON: {{\"veto\": bool (true if it should not be posted), \"top_risk\": \"the single biggest reason it fails\", \"hook_2s\": bool (does the first 3 s give a stranger "
             f"a reason to keep watching), \"would_share\": bool (would you send it to a friend), \"score\": 0-10}}")
