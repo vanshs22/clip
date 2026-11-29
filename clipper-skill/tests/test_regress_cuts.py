@@ -1509,3 +1509,14 @@ def test_live_chat_replay_on_disk_is_reused(tmp_path, monkeypatch):
     (tmp_path / "chat.live_chat.json").write_text('{"replayChatItemAction":{"actions":[],"videoOffsetTimeMsec":"1000"}}\n')
     monkeypatch.setattr(lite, "_yt", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not call yt-dlp")))
     lite.fetch_live_chat("u", None, tmp_path)
+
+
+def test_potoken_start_reuses_a_running_provider_and_reports_missing_node(monkeypatch):
+    from clipper import potoken
+    monkeypatch.setattr(potoken, "provider_up", lambda url=None, timeout=3: True)
+    assert potoken.start(4416)[0] is True
+    monkeypatch.setattr(potoken, "provider_up", lambda url=None, timeout=3: False)
+    import shutil
+    monkeypatch.setattr(shutil, "which", lambda n: None)
+    ok, msg = potoken.start(4416)
+    assert not ok and "node" in msg

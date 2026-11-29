@@ -1,0 +1,1 @@
+{"name":"clipper-potoken-server","private":true,"type":"module","version":"2.0.2","description":"Loopback PO-token provider for the bgutil yt-dlp plugin (HTTP protocol), built on bgutils-js. Install: npm ci --ignore-scripts","dependencies":{"bgutils-js":"4.0.3","jsdom":"31.0.1"}}

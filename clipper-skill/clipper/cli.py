@@ -641,6 +641,9 @@ def cmd_proxies(a):
 def cmd_potoken(a):
     """Is a PO-token route ready? (plugin + provider server, or a manual token in the environment). Prints the exact next steps."""
     from . import potoken
+    if a.start:
+        ok, msg = potoken.start(a.port)
+        print(("started: " if ok else "FAILED: ") + msg)
     print(json.dumps(potoken.status(), indent=1))
 
 
@@ -1138,6 +1141,7 @@ def main(argv=None):
     s.add_argument("--check", action="store_true", help="test CLIPPER_PROXY / --proxy URL against real YouTube media"), s.add_argument("--proxy"), s.add_argument("--tunnel-help", action="store_true", help="print the SSH-tunnel / Tailscale commands for a home exit"), s.add_argument("--vps"), s.add_argument("--port", type=int, default=1080)
     s.add_argument("--scan", action="store_true"), s.add_argument("--top", type=int, default=40, help="how many of the best cheap-test survivors get the YouTube media test"), s.set_defaults(f=cmd_proxies)
     s = sp.add_parser("po-token", help="check the YouTube PO-token route (bgutil plugin + provider server, or CLIPPER_PO_TOKEN) and print the next steps")
+    s.add_argument("--start", action="store_true", help="start the bundled loopback provider (potoken_server/, needs Node 20+)"), s.add_argument("--port", type=int, default=4416)
     s.set_defaults(f=cmd_potoken)
     s = sp.add_parser("attention", help="short-attention viewer review of the rendered clips: stalls, dead first second, frame strip to look at")
     s.add_argument("job"), s.add_argument("clip", type=int, nargs="?"), s.set_defaults(f=cmd_attention)
