@@ -369,6 +369,8 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
         sp = [(k["a"], k["b"]) for k in clip["nocaps"]]
         words = [{**w, "nocap": True} if any(a <= w["s"] < b for a, b in sp) else w for w in words]
         clip = {**clip, "nocaps": None, "nocaps_key": digest(sp)}
+    if clip.get("mask_caps"):  # profanity masked in the CAPTION text only (audio unchanged); times and counts stay identical
+        words = [{**w, "w": captions.mask(w["w"])} for w in words]
     if (clip.get("tighten") or clip.get("skips")) and probe(src)["audio"]:  # opt-in jump cuts: render from an intermediate without the long pauses, times remapped
         t = _tightened(src, clip, out_dir, words, cuts, fps_cap(draft, opts))
         if t:
@@ -387,7 +389,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
         sty = "none"
     sfile = opts.get("style_file")
     spec = {k: clip.get(k) for k in ("final_start", "final_end", "layout", "zoom", "zooms", "focus_x", "id", "broll", "music", "audio", "upscale", "interpolate",
-                                     "regions", "pct", "swap", "filler", "headline", "headline_full", "cold_open", "cold_flip", "skips", "av_lag", "hook_style", "nocaps_key", "cam_sr", "progress", "card", "sfx", "tight_key")}
+                                     "regions", "pct", "swap", "filler", "headline", "headline_full", "mask_caps", "cold_open", "cold_flip", "skips", "av_lag", "hook_style", "nocaps_key", "cam_sr", "progress", "card", "sfx", "tight_key")}
     spec.update(style=sty, cap=cap, emoji_v=1, render_rev=RENDER_REV, fps_cap=fps_cap(draft, opts), style_file=sha256_file(sfile) if sfile and Path(sfile).is_file() else None, draft=draft,
                 src=opts.get("src_fp"), logo=opts.get("logo"), fade=opts.get("fade"), platform=opts.get("platform"), cap_v=2, quality=opts.get("quality"), intro=opts.get("intro"), outro=opts.get("outro"),
                 reliable_spk=bool((spk or {}).get("reliable")))

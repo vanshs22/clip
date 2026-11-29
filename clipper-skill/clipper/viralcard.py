@@ -63,9 +63,9 @@ def tournament(pairs):
     return sorted(wins, key=lambda i: (-wins[i], i))
 
 
-def critic_packet(c, strip_png, words_text):
+def critic_packet(c, strip_png, words_text, dur=None):
     """Text for the critic sub-agent: facts only, no judge reasoning, and an instruction to try to reject."""
-    dur = c["final_end"] - c["final_start"]
+    dur = dur or (c["final_end"] - c["final_start"])  # the RENDERED length when known: --tighten / skips / cold open change it
     return (f"You are a skeptical editor for short-form video. Your job is to find reasons this clip will FAIL. Do not be polite.\n"
             f"Clip length {dur:.0f}s. Image: one frame per second (first 3 s every 0.25 s): {strip_png}\nWords on screen: {words_text}\n"
             f"Headline on screen: {(c.get('hook_text') or c.get('title') or '(none)') if c.get('headline') in (True, 'auto') else (c.get('headline') or '(none)')}\n"

@@ -1,5 +1,6 @@
 """ASS caption generator (deterministic, libass-rendered). Word timing comes straight from the transcript.
 Fonts are bundled (SIL OFL, clipper/fonts) and passed to libass via fontsdir, so rendering never depends on system fonts (Arial is not on Linux)."""
+import re
 import json, re, shutil, textwrap
 from pathlib import Path
 from .boundaries import END
@@ -429,6 +430,18 @@ def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=Non
     if progress:
         lines.append(f"Dialogue: 2,{_t(0)},{_t(progress)},Default,,0,0,0,,{{\\an7\\pos(0,{H - 22})\\1c&H00FFFFFF&\\bord0\\shad0\\fscx0\\t(0,{int(progress * 1000)},\\fscx100)\\p1}}m 0 0 l {W} 0 {W} 14 0 14")
     return "\n".join(lines) + "\n"
+
+
+BLEEP = {"fuck", "fucking", "fucked", "fucker", "motherfucker", "shit", "shitty", "bitch", "bitches", "ass", "asshole", "dick", "pussy", "cunt", "bastard", "damn", "nigga", "niggas", "nigger", "faggot", "fag", "retard", "whore", "slut"}
+
+
+def mask(word):
+    """Caption-only bleep: 'fucking' -> 'f*****'. The audio is never touched; the user's own word list can replace BLEEP. Keeps punctuation around the word."""
+    m = re.match(r"^(\W*)(\w+)(\W*)$", word, re.U)
+    if not m or m.group(2).lower() not in BLEEP:
+        return word
+    w = m.group(2)
+    return m.group(1) + w[0] + "*" * (len(w) - 1) + m.group(3)
 
 
 def hook_lines(text):

@@ -1490,3 +1490,14 @@ def test_critic_packet_names_the_real_headline_text():
     from clipper import viralcard as VC
     t = VC.critic_packet({"headline": "auto", "hook_text": "CAN'T RIDE A BIKE?", "final_start": 0, "final_end": 20, "title": "x"}, "x.png", "words")
     assert "CAN'T RIDE A BIKE?" in t and "on screen: auto" not in t
+
+
+def test_critic_packet_uses_the_rendered_length():
+    from clipper import viralcard as VC
+    t = VC.critic_packet({"final_start": 0, "final_end": 34, "title": "x"}, "x.png", "w", dur=23.6)
+    assert "Clip length 24s" in t
+
+
+def test_caption_mask_hides_profanity_in_text_only():
+    from clipper import captions as C
+    assert C.mask("fucking") == "f******" and C.mask("Shit,") == "S***," and C.mask("hello") == "hello"
