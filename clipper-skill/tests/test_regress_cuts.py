@@ -1320,3 +1320,49 @@ def test_cookie_health_reads_names_and_expiry_without_values(tmp_path):
     g = tmp_path / "out.txt"
     g.write_text("# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tYSC\tx\n")
     assert any("signed-out" in p for p in ingest.cookie_health(g, now)["problems"])
+
+
+def test_proxy_list_parsing_scoring_and_two_stage_build():
+    from clipper import proxypool as PP
+    txt = "# comment\n1.2.3.4:8080\nhttp://5.6.7.8:3128\n999.1.1.1:80\n1.2.3.4:99999\nnot a proxy\n9.9.9.9:80 extra\n"
+    assert PP.parse_list(txt) == {"1.2.3.4:8080", "5.6.7.8:3128", "9.9.9.9:80"}
+    assert PP.score_basic(300, {}, "1.1.1.1") == ("Elite", 110)
+    assert PP.score_basic(300, {"Via": "x"}, "1.1.1.1") == ("Transparent", 55)
+    assert PP.score_basic(5000, {}, "1.1.1.1,2.2.2.2") == ("Transparent", 15)
+    basic = lambda p: {"proxy": p, "latency": 200, "anonymity": "Elite", "score": 110} if p != "5.6.7.8:3128" else None
+    yt = lambda p: p == "1.2.3.4:8080"
+    out = PP.build({"1.2.3.4:8080", "5.6.7.8:3128", "9.9.9.9:80"}, workers=4, basic=basic, yt=yt, log=lambda *_: None)
+    assert [e["proxy"] for e in out] == ["1.2.3.4:8080"] and out[0]["yt_ok"]      # one failed the cheap test, one failed the YouTube media test
+
+
+def test_fallback_retries_through_the_pool_without_cookies_and_only_on_refusals(monkeypatch):
+    from clipper import proxypool as PP
+    class R:
+        def __init__(self, rc, err=""):
+            self.returncode, self.stderr = rc, err
+    calls = []
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        return R(0) if "--proxy" in cmd and "http://2.2.2.2:80" in cmd else R(1, "ERROR: unable to download video data: HTTP Error 403: Forbidden")
+    pool = [{"proxy": "1.1.1.1:80"}, {"proxy": "2.2.2.2:80"}]
+    monkeypatch.delenv("CLIPPER_COOKIES_VIA_PROXY", raising=False)
+    r = PP.run_with_fallback(["yt-dlp", "-f", "b", "--cookies", "c.txt", "--", "URL"], fake_run, pool=pool)
+    assert r.returncode == 0 and len(calls) == 3
+    assert "--cookies" in calls[0] and all("--cookies" not in c and "c.txt" not in c for c in calls[1:])   # the login never rides a free proxy
+    assert calls[1][1:3] == ["--proxy", "http://1.1.1.1:80"] and calls[2][-2:] == ["--", "URL"]
+    calls.clear()
+    other = lambda cmd, **kw: (calls.append(cmd), R(1, "ERROR: Video unavailable"))[1]
+    assert PP.run_with_fallback(["yt-dlp", "--", "U"], other, pool=pool).returncode == 1 and len(calls) == 1   # not a block: no proxy retries
+    assert PP.strip_cookies(["yt-dlp", "--cookies-from-browser", "chrome", "-f", "b"]) == ["yt-dlp", "-f", "b"]
+
+
+def test_po_token_args_and_status_without_a_provider(monkeypatch):
+    from clipper import potoken
+    assert potoken.extractor_args({}) == []
+    a = potoken.extractor_args({"CLIPPER_PO_TOKEN": "web.gvs+TOK", "CLIPPER_VISITOR_DATA": "VD"})
+    assert a == ["--extractor-args", "youtube:po_token=web.gvs+TOK;visitor_data=VD"]
+    monkeypatch.setattr(potoken, "provider_up", lambda *a, **k: False)
+    monkeypatch.setattr(potoken, "plugin_installed", lambda: False)
+    monkeypatch.delenv("CLIPPER_PO_TOKEN", raising=False)
+    st = potoken.status()
+    assert not st["ready"] and any("bgutil" in s for s in st["next"])

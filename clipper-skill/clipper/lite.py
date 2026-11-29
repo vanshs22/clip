@@ -145,7 +145,8 @@ def _yt(cookies, *args, timeout=900, env=None):
     args = list(args)
     if args and re.match(r"https?://", str(args[-1])) and "--" not in args:
         args.insert(len(args) - 1, "--")  # a URL that starts with '-' must never be read as an option
-    return run([*exe, *ingest.YT, *ingest._cookies(cookies), *args], timeout=timeout, **({"env": env} if env else {}))
+    from . import proxypool
+    return proxypool.run_with_fallback([*exe, *ingest.YT, *ingest._cookies(cookies), *args], run, timeout=timeout, **({"env": env} if env else {}))
 
 
 HYPE = re.compile(r"(\blol+\b|\blmao+\b|\bkekw+\b|\bpog+(?:gers|champ)?\b|\bomg+\b|\bwtf\b|\bno way\b|\bclip (?:it|that)\b|\bw\b|\bhaha+|\bgg\b|\binsane\b|\bcrazy\b|\bdead\b|\bbruh+\b|😂|🤣|💀|😭|🔥|😱|🤯|क्या बात|हाहा|अरे वाह|गजब|मस्त)", re.I)

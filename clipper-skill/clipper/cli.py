@@ -588,6 +588,31 @@ def cmd_cookies(a):
         print("A metadata probe passing does NOT prove the media downloads: a datacenter IP can still get HTTP 403 on video data (see `clipper fetch-plan` and the PO-token note in SKILL.md).")
 
 
+def cmd_proxies(a):
+    """FREE proxy pool as a fallback for refused downloads: --scan builds it (scrape, cheap test, real YouTube media test); --list shows what is still fresh. Read the limits in clipper/proxypool.py."""
+    from . import proxypool as PP
+    if a.scan:
+        found, rep = PP.scrape()
+        print("sources:", json.dumps(rep))
+        if not found:
+            raise SystemExit("no proxies scraped (the sources may be blocked from here: run this on the VPS)")
+        good = PP.build(found, yt_top=a.top)
+        if good:
+            print("saved", PP.save(good))
+        else:
+            print("no proxy fetched real YouTube media this time (normal for free proxies: datacenter IPs are mostly blocked). Use a PO token, a paid residential proxy (CLIPPER_PROXY) or local download.")
+    fresh = PP.load()
+    print(f"{len(fresh)} fresh proxies in {PP.pool_path()}")
+    for e in fresh[:15]:
+        print(f"  {e['proxy']:<22} {e['latency']:>5} ms  {e['anonymity']:<11} score {e['score']}")
+
+
+def cmd_potoken(a):
+    """Is a PO-token route ready? (plugin + provider server, or a manual token in the environment). Prints the exact next steps."""
+    from . import potoken
+    print(json.dumps(potoken.status(), indent=1))
+
+
 def cmd_design(a):
     """Place zooms, pushes, jump cuts, sound effects and background music per clip (rules; every choice has a reason). --set FILE lets the model rewrite one clip's design."""
     from . import design as D, music as MU
@@ -1074,6 +1099,10 @@ def main(argv=None):
     s.add_argument("url"), s.add_argument("--cookies"), s.add_argument("--clips", type=int, default=0), s.add_argument("--out", default="fetch_plan"), s.set_defaults(f=cmd_fetch_plan)
     s = sp.add_parser("cookies", help="check a cookies.txt (login cookies present, expiry; no values printed), optionally probe a video")
     s.add_argument("file"), s.add_argument("--probe", metavar="URL"), s.set_defaults(f=cmd_cookies)
+    s = sp.add_parser("proxies", help="free-proxy fallback pool for refused downloads (tested against real YouTube media; no cookies through it)")
+    s.add_argument("--scan", action="store_true"), s.add_argument("--top", type=int, default=40, help="how many of the best cheap-test survivors get the YouTube media test"), s.set_defaults(f=cmd_proxies)
+    s = sp.add_parser("po-token", help="check the YouTube PO-token route (bgutil plugin + provider server, or CLIPPER_PO_TOKEN) and print the next steps")
+    s.set_defaults(f=cmd_potoken)
     s = sp.add_parser("attention", help="short-attention viewer review of the rendered clips: stalls, dead first second, frame strip to look at")
     s.add_argument("job"), s.add_argument("clip", type=int, nargs="?"), s.set_defaults(f=cmd_attention)
     s = sp.add_parser("design", help="place zooms, pushes, jump cuts, sfx and music per clip (with reasons); --set FILE to rewrite one clip's design")

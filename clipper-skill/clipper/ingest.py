@@ -1,5 +1,5 @@
 """Source classification, download (yt-dlp), chat loading. No DRM circumvention; auth is the user's own cookies."""
-import json, re, shutil
+import json, os, re, shutil
 from pathlib import Path
 from .util import run, probe, jload, validate_source, safe_path, ffmpeg, note_skipped
 
@@ -16,7 +16,16 @@ def _js_runtime():
     return []
 
 
-YT = ["--no-playlist", "--retries", "5", "--fragment-retries", "5", "--socket-timeout", "30", "--no-warnings", *_js_runtime()]
+def _po_args():
+    try:
+        from . import potoken
+        return potoken.extractor_args()
+    except Exception:
+        return []
+
+
+YT = ["--no-playlist", "--retries", "5", "--fragment-retries", "5", "--socket-timeout", "30", "--no-warnings", *_js_runtime(), *_po_args(),
+      *(["--proxy", os.environ["CLIPPER_PROXY"]] if os.environ.get("CLIPPER_PROXY") else [])]   # a proxy YOU trust (residential/paid): used for every yt-dlp call
 HINTS = [(r"sign in|log ?in|private|members|\\bage\\b|confirm you.re not a bot|cookies", "auth_required", "Use your own session: --cookies cookies.txt  or  --cookies browser:chrome"),
          (r"429|too many requests|rate.?limit", "unavailable", "The site is rate-limiting this IP: wait a few minutes, or pass --cookies"),
          (r"\\bgeo|not available in your (country|region)|blocked", "unavailable", "Blocked in this region"),
@@ -122,9 +131,10 @@ def download(src, dest, cookies=None, subs=True):
     have = _merged(dest)
     if have:
         return have  # resume: never download twice
-    r = run([*(ytdlp() or ["yt-dlp"]), "-f", H264_FIRST, "--merge-output-format", "mp4", "-N", "4", "--ffmpeg-location", ffmpeg(), *YT,
+    from . import proxypool
+    r = proxypool.run_with_fallback([*(ytdlp() or ["yt-dlp"]), "-f", H264_FIRST, "--merge-output-format", "mp4", "-N", "4", "--ffmpeg-location", ffmpeg(), *YT,
              *(["--write-subs", "--sub-langs", "live_chat"] if subs else []), "-o", str(dest / "source.%(ext)s"),
-             *_cookies(cookies), "--", src], timeout=7200)
+             *_cookies(cookies), "--", src], run, timeout=7200)
     out = _merged(dest)
     if r.returncode and not out and subs and re.search(r"subtitles?|live_chat|429", r.stderr or ""):  # a rate-limited chat replay must never cost the video
         return download(src, dest, cookies, subs=False)
