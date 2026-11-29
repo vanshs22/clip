@@ -1366,3 +1366,41 @@ def test_po_token_args_and_status_without_a_provider(monkeypatch):
     monkeypatch.delenv("CLIPPER_PO_TOKEN", raising=False)
     st = potoken.status()
     assert not st["ready"] and any("bgutil" in s for s in st["next"])
+
+
+def test_proxy_check_runs_the_four_steps_in_order_and_stops_at_the_first_failure():
+    from clipper import proxypool as PP
+    class R:
+        def __init__(self, out="", rc=0, err=""):
+            self.stdout, self.returncode, self.stderr = out, rc, err
+    def make(home_ip="203.0.113.7", org="Vodafone Home Broadband", media_ok=True, tunnel_up=True):
+        def run(cmd, **k):
+            j = " ".join(cmd)
+            if cmd[0] == "curl":
+                if "generate_204" in j:
+                    return R("204") if tunnel_up else R("", 7, "curl: (7) Failed to connect to proxy")
+                if "api.ipify.org" in j:
+                    return R(home_ip if "-x" in cmd else "198.51.100.9")
+                if "ipinfo.io" in j:
+                    return R(org)
+                if "-r" in cmd:
+                    return R("206 1024") if media_ok else R("403 0")
+            return R("https://rr1.googlevideo.com/videoplayback?x=1")      # yt-dlp --get-url
+        return run
+    ok = PP.check_proxy_url("socks5h://127.0.0.1:1080", runner=make())
+    assert [s["ok"] for s in ok] == [True, True, True, True] and "residential" in ok[1]["detail"]
+    down = PP.check_proxy_url("socks5h://127.0.0.1:1080", runner=make(tunnel_up=False))
+    assert len(down) == 1 and not down[0]["ok"] and "proxy" in down[0]["detail"]          # a dead tunnel fails at step 1 with the curl reason
+    dc = PP.check_proxy_url("http://p:1", runner=make(org="DigitalOcean, LLC"))
+    assert dc[1]["ok"] and "hosting company" in dc[1]["detail"]
+    same = PP.check_proxy_url("http://p:1", runner=make(home_ip="198.51.100.9"))
+    assert not same[1]["ok"] and "not being used" in same[1]["detail"] and len(same) == 2
+    blocked = PP.check_proxy_url("http://p:1", runner=make(media_ok=False))
+    assert not blocked[-1]["ok"] and "403" in blocked[-1]["detail"]
+
+
+def test_tunnel_help_has_the_exact_commands_and_binds_to_localhost():
+    from clipper import proxypool as PP
+    t = PP.tunnel_help("me@vps.example", 1090)
+    assert "ssh -N -R 127.0.0.1:1090" in t and "ExitOnForwardFailure=yes" in t and "me@vps.example" in t
+    assert "CLIPPER_PROXY=socks5h://127.0.0.1:1090" in t and "0.0.0.0" in t       # the warning names the dangerous bind

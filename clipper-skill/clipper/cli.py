@@ -588,9 +588,27 @@ def cmd_cookies(a):
         print("A metadata probe passing does NOT prove the media downloads: a datacenter IP can still get HTTP 403 on video data (see `clipper fetch-plan` and the PO-token note in SKILL.md).")
 
 
+def IG_ytdlp():
+    from . import ingest as IG
+    return IG.ytdlp() or ["yt-dlp"]
+
+
 def cmd_proxies(a):
     """FREE proxy pool as a fallback for refused downloads: --scan builds it (scrape, cheap test, real YouTube media test); --list shows what is still fresh. Read the limits in clipper/proxypool.py."""
     from . import proxypool as PP
+    if a.tunnel_help:
+        print(PP.tunnel_help(a.vps or "USER@YOUR-VPS", a.port))
+        return
+    if a.check:
+        px = a.proxy or os.environ.get("CLIPPER_PROXY")
+        if not px:
+            raise SystemExit("no proxy to check: pass --proxy URL or set CLIPPER_PROXY (see `clipper proxies --tunnel-help`)")
+        ok = True
+        for s_ in PP.check_proxy_url(px, ytdlp=IG_ytdlp()):
+            print(("PASS " if s_["ok"] else "FAIL ") + f"{s_['step']}: {s_['detail']}")
+            ok = ok and s_["ok"]
+        print("RESULT:", "this proxy can carry YouTube downloads" if ok else "not usable for downloads yet (see the failed step)")
+        raise SystemExit(0 if ok else 1)
     if a.scan:
         found, rep = PP.scrape()
         print("sources:", json.dumps(rep))
@@ -1100,6 +1118,7 @@ def main(argv=None):
     s = sp.add_parser("cookies", help="check a cookies.txt (login cookies present, expiry; no values printed), optionally probe a video")
     s.add_argument("file"), s.add_argument("--probe", metavar="URL"), s.set_defaults(f=cmd_cookies)
     s = sp.add_parser("proxies", help="free-proxy fallback pool for refused downloads (tested against real YouTube media; no cookies through it)")
+    s.add_argument("--check", action="store_true", help="test CLIPPER_PROXY / --proxy URL against real YouTube media"), s.add_argument("--proxy"), s.add_argument("--tunnel-help", action="store_true", help="print the SSH-tunnel / Tailscale commands for a home exit"), s.add_argument("--vps"), s.add_argument("--port", type=int, default=1080)
     s.add_argument("--scan", action="store_true"), s.add_argument("--top", type=int, default=40, help="how many of the best cheap-test survivors get the YouTube media test"), s.set_defaults(f=cmd_proxies)
     s = sp.add_parser("po-token", help="check the YouTube PO-token route (bgutil plugin + provider server, or CLIPPER_PO_TOKEN) and print the next steps")
     s.set_defaults(f=cmd_potoken)

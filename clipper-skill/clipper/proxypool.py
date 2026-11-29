@@ -183,3 +183,61 @@ def run_with_fallback(cmd, run, max_tries=6, pool=None, **kw):
         if getattr(r2, "returncode", 1) == 0:
             return r2
     return r
+
+
+HOSTING = re.compile(r"amazon|aws|google|gcp|digitalocean|hetzner|ovh|contabo|linode|akamai|vultr|microsoft|azure|oracle|cloudflare|choopa|leaseweb|scaleway|m247|datacamp|colocrossing|hostinger|ionos|upcloud", re.I)
+
+
+def _curl(args, runner, timeout=25):
+    r = runner(["curl", "-sS", "-m", str(timeout), *args], timeout=timeout + 5)
+    return r.returncode, (r.stdout or "").strip(), (r.stderr or "").strip()
+
+
+def check_proxy_url(proxy, video=TEST_VIDEO, runner=None, ytdlp=None):
+    """Step-by-step test of ONE proxy URL (http://, https://, socks5://, socks5h://) the way a download would use it; no cookies. -> [{"step", "ok", "detail"}], stops at the first failure.
+    (1) the proxy carries HTTPS to youtube.com, (2) the exit IP and who owns it (a hosting company = no better than the VPS), (3) yt-dlp gets a media URL through it,
+    (4) 1 KB of that media comes back through the same proxy (googlevideo URLs are bound to the requesting IP)."""
+    run = runner or (lambda cmd, **k: subprocess.run(cmd, capture_output=True, text=True, **k))
+    steps = []
+
+    def add(step, ok, detail):
+        steps.append({"step": step, "ok": ok, "detail": detail})
+        return ok
+    rc, out, err = _curl(["-x", proxy, "-o", "/dev/null", "-w", "%{http_code}", "https://www.youtube.com/generate_204"], run)
+    if not add("proxy carries HTTPS to youtube.com", rc == 0 and out in ("204", "200"), f"HTTP {out}" if rc == 0 else (err.splitlines() or ["no answer"])[-1][:140]):
+        return steps
+    rc, ip, _ = _curl(["-x", proxy, "https://api.ipify.org"], run)
+    rc0, ip0, _ = _curl(["https://api.ipify.org"], run)
+    org = _curl(["-x", proxy, f"https://ipinfo.io/{ip}/org"], run)[1] if rc == 0 and ip else ""
+    same = bool(ip and ip == ip0)
+    host = bool(HOSTING.search(org))
+    add("exit IP", rc == 0 and bool(ip) and not same, f"{ip or '?'} ({org or 'owner unknown'})" + (" = the VPS's own IP: the proxy is not being used" if same else "") +
+        (" - a hosting company: YouTube treats it like the VPS" if host and not same else "") + (" - residential/ISP-looking" if ip and not host and not same else ""))
+    if same:
+        return steps
+    ytdlp = ytdlp or ["yt-dlp"]
+    r = run([*ytdlp, "--no-warnings", "--proxy", proxy, "-f", "worst[height>=144]/worst", "--get-url", "--", video], timeout=90)
+    url = (r.stdout or "").strip().splitlines()[0] if r.returncode == 0 and (r.stdout or "").strip() else None
+    if not add("yt-dlp gets a media URL through it", bool(url), "ok" if url else ((r.stderr or "").strip().splitlines() or ["no output"])[-1][:160]):
+        return steps
+    rc, out, err = _curl(["-x", proxy, "-r", "0-1023", "-o", "/dev/null", "-w", "%{http_code} %{size_download}", url], run)
+    code, _, size = out.partition(" ")
+    ok = rc == 0 and code in ("200", "206") and int(size or 0) > 100
+    add("1 KB of video data comes back", ok, f"HTTP {code} {size} bytes" if rc == 0 else (err.splitlines() or ["failed"])[-1][:140])
+    return steps
+
+
+def tunnel_help(vps="USER@YOUR-VPS", port=1080):
+    """The exact commands for a home/phone exit through an SSH reverse SOCKS tunnel (OpenSSH >= 7.6) or Tailscale."""
+    return f"""HOME COMPUTER (stays on while clipping; Windows/Mac/Linux with OpenSSH):
+  ssh -N -R 127.0.0.1:{port} -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes {vps}
+  # reconnects forever (Linux/Mac, pip/apt install autossh):
+  autossh -M 0 -N -R 127.0.0.1:{port} -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes {vps}
+ON THE VPS:
+  export CLIPPER_PROXY=socks5h://127.0.0.1:{port}
+  clipper proxies --check          # must pass all four steps, and the exit IP must be your HOME IP
+  clipper run URL --review --lite  # every yt-dlp call now exits through your home connection
+TAILSCALE ALTERNATIVE: install Tailscale on the VPS and on your PC/phone, set the PC/phone as an exit node, then on the VPS: tailscale up --exit-node=<name>
+  (this routes ALL VPS traffic through it, so prefer the SSH tunnel for just yt-dlp).
+SECURITY: the tunnel listens on 127.0.0.1 only (never 0.0.0.0): anyone who can reach that port can use your home connection. The proxy is your own machine, so the cookies are safe to use with it.
+"""
