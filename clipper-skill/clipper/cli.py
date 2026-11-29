@@ -224,11 +224,11 @@ def cmd_layout(a):
             boxes["cam"] = det["box"]
             print(f"auto webcam box {det['box']} (seen in {det['hits']}/{det['frames']} frames): check the preview before approving")
             adv = webcam.advice(det["box"], src["info"]["width"])
-            print(("WARNING: " if adv["split_upscale"] > 1.8 and a.propose in webcam.BIG_STRIP else "note: ") + adv["advice"])
+            print(("WARNING: " if adv["split_upscale"] > 1.8 and a.propose in webcam.BIG_STRIP else "note: ") + adv["advice"], file=sys.stderr)
         elif boxes.get("cam") and a.propose in webcam_BIG():   # an explicit --cam box gets the same sharpness advice (and the --cam-sr option)
             from . import webcam
             adv = webcam.advice(boxes["cam"], src["info"]["width"])
-            print(("WARNING: " if adv["split_upscale"] > 1.8 else "note: ") + adv["advice"] + (" Or keep this layout and try `edit --cam-sr on` (slow on CPU)." if adv["split_upscale"] > 1.8 else ""))
+            print(("WARNING: " if adv["split_upscale"] > 1.8 else "note: ") + adv["advice"] + (" Or keep this layout and try `edit --cam-sr on` (slow on CPU)." if adv["split_upscale"] > 1.8 else ""), file=sys.stderr)
         pr = {"layout": a.propose, "regions": boxes or None, "pct": a.layout_pct, "swap": bool(a.swap) or None, "filler": str(Path(a.filler).resolve()) if a.filler else None, "reason": a.reason}
         if a.propose in LAY.LAYOUTS:
             miss = LAY.missing(a.propose, boxes, pr["filler"])
