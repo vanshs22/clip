@@ -804,7 +804,7 @@ def _render(j, o):
             if err:
                 log.append(err)
     jsave(j.p("plan.json"), plan)  # framing discovered during render is persisted
-    jsave(j.p("render.json"), {"files": out, "errors": log, "draft": o["draft"], "encoder": R.encoder()})
+    jsave(j.p("render.json"), {"files": out, "errors": log, "draft": o["draft"], "encoder": R.encoder(), "not_rendered": sorted(c["id"] for c in plan["clips"] if not c.get("dropped") and only and c["id"] not in only and c["id"] not in out)})
 
 
 def _qc(j, o):
@@ -820,10 +820,12 @@ def _qc(j, o):
             ri, _, rw = R.qc(f, c, ren["draft"], detail=(jload(j.p("signals.json"), {}) or {}).get("detail"), platform=o.get("platform", "universal"))
             iss += ri
             warns += rw
+        elif c["id"] in (ren.get("not_rendered") or []):
+            warns.append("not_rendered_this_round")  # left out by `render --clips`, not a failure
         else:
             iss.append("render_failed")
         rep["clips"].append({"id": c["id"], "file": f, "start": hms(c["final_start"]), "end": hms(c["final_end"]), "score": c["final_score"],
-                             "title": c.get("title", ""), "issues": iss, "warnings": warns, "boundary_quality": c.get("boundary_quality"), "pass": not iss})
+                             "title": c.get("title", ""), "issues": iss, "warnings": warns, "boundary_quality": c.get("boundary_quality"), "pass": not iss and bool(f)})
     sig, spk = jload(j.p("signals.json"), {}), jload(j.p("speakers.json"), {})
     rep["errors"] = ren["errors"]
     rep["run"] = {"run_id": o.get("run_id"), "profile": plan.get("profile"), "judging": plan["judging"],

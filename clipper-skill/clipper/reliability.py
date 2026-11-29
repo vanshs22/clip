@@ -31,13 +31,17 @@ def window_reliability(words, t0, t1):
     broken = sum(1 for w in ws if "\ufffd" in w["w"]) / n            # byte-level tokens cut in half by the decoder print as U+FFFD: the recogniser lost the word
     bigrams = [(toks[i], toks[i + 1]) for i in range(n - 1)]
     bigram_rep = max((bigrams.count(b) for b in set(bigrams)), default=0)  # "पुलिस समने पुलिस समने पुलिस समने": a two-word loop the single-word check misses
+    run = best = 0                                                       # back-to-back repeats of one two-word phrase ("पुलिस समने पुलिस समने ..."): a loop. The same phrase spread over a quarrel is speech
+    for i in range(n - 3):
+        run = run + 1 if toks[i] and (toks[i], toks[i + 1]) == (toks[i + 2], toks[i + 3]) else 0
+        best = max(best, run)
     why = []
     if loops:
         why.append(f"{loops} recogniser loop(s) were cut from this stretch")
     if broken > MAX_BROKEN:
         why.append(f"{broken:.0%} of the words are broken characters (U+FFFD)")
-    if n >= 12 and bigram_rep >= 4:
-        why.append(f"a two-word phrase repeats {bigram_rep} times")
+    if n >= 12 and (best >= 2 or (bigram_rep >= 4 and mean_p < 0.6)):
+        why.append(f"a two-word phrase repeats {max(bigram_rep, best + 1)} times")
     if rep > MAX_REPEAT:
         why.append(f"{rep:.0%} of words repeat the word before them")
     if n >= 20 and distinct < MIN_DISTINCT:

@@ -693,6 +693,15 @@ def test_reliability_catches_broken_characters_and_two_word_loops():
     assert any("two-word" in r for r in RL.window_reliability(loop, 0, 12)["reasons"])
 
 
+def test_reliability_accepts_a_quarrel_that_repeats_a_phrase_between_other_words():
+    """Real finding (Lacy IRL stream): 'what do you mean you can't? ... you can't drive you can't tell me' repeats 'you can't' 5x with words between: speech, not a loop."""
+    from clipper import reliability as RL
+    t = ("convertible because that's a car it's street legal yeah so is a bike you can't drive you can't tell me I can't drive I can't ride my bike while smoking "
+         "no what do you mean you can't what do you mean you can't how does my sick can I ride a bike while smoking but like come on game").split()
+    ws = [{"w": w, "s": i * .4, "e": i * .4 + .3, "p": .82} for i, w in enumerate(t)]
+    assert not RL.window_reliability(ws, 0, 24)["unreliable"]
+
+
 def test_caption_words_are_remapped_into_the_digest_clock():
     from clipper import lite
     secs = [{"i": 0, "o_start": 100.0, "o_end": 130.0, "d_start": 0.0, "d_end": 30.0}, {"i": 1, "o_start": 500.0, "o_end": 520.0, "d_start": 30.0, "d_end": 50.0}]
