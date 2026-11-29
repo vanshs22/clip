@@ -657,7 +657,11 @@ def cmd_design(a):
             dz = D.propose(c, words, plan.get("profile", ""), cuts, cat, not a.no_music, MU.trend_moods(MU.load_trends()), a.music_title, jload(j.p("signals.json")))
             if a.music_file:
                 dz["music"] = {"file": str(Path(a.music_file).resolve()), "title": Path(a.music_file).stem, "license": "user-supplied", "source": "user"}
-        J.edit_clip(j, c["id"], {"design": {**dz, "music": dz.get("music") if "music" in dz else None} if (a.no_music or "music" in dz) else {k: v for k, v in dz.items() if k != "music"}})
+        ops = {"design": {**dz, "music": dz.get("music") if "music" in dz else None} if (a.no_music or "music" in dz) else {k: v for k, v in dz.items() if k != "music"}}
+        if c.get("headline") is None and (c.get("hook_text") or c.get("title")):  # real run: the judge's hook_text never reached the picture, so the first 3 s had no headline
+            ops["hook"] = "auto"
+            dz.setdefault("why", []).append(f"headline on the first 3 s: '{c.get('hook_text') or c.get('title')}' (turn off: clipper edit JOB {c['id']} --hook off)")
+        J.edit_clip(j, c["id"], ops)
         print(f"clip {c['id']}: zooms={[(z['t'], z['kind']) for z in dz.get('zooms', [])]} sfx={dz.get('sfx')} tighten={dz.get('tighten')} music={(dz.get('music') or {}).get('title')}")
         for w in dz.get("why", []):
             print(f"   - {w}")

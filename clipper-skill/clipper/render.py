@@ -1,5 +1,6 @@
 """FFmpeg renderer + QC. One clip = one cached file; the cache key is the full clip spec PLUS the source fingerprint, resolved caption style,
 and quality settings, so an edit re-renders only that clip and a render from a different source/config is never reused."""
+import numpy as np
 import json, os, re, shutil, sys, threading
 from pathlib import Path
 from . import captions, extras, speaker, upscale, layouts, platforms
@@ -66,6 +67,14 @@ def shot_framing(src, a, b, s, spk=None):
     keys = speaker.main_tracks(an)
     frames = [[(t_["x"][i], t_["size"][i]) for t_ in an["tracks"] if t_["x"][i] is not None] for i in range(len(an["t"]))]
     if len(keys) != 1:
+        # two or more people, speaker unknown. Real finding (two-shot IRL clip): the fixed centre crop split both of them at the frame edge. Frame the pair if they fit in one
+        # 9:16 crop (aim at their midpoint), else follow the person with the most face area; plan_framing may still stack them (`frames`).
+        med = [float(np.median([x for x in an["tracks"][k]["x"] if x is not None])) if any(x is not None for x in an["tracks"][k]["x"]) else None for k in keys]
+        med = [m for m in med if m is not None]
+        if len(med) >= 2 and max(med) - min(med) <= 0.26:
+            return [(round(a - s, 2), round((max(med) + min(med)) / 2, 3))], frames
+        if len(med) >= 2:
+            return extras.smooth_track([(t - s, x) for t, x in zip(an["t"], an["tracks"][keys[0]]["x"])]), frames
         return [(round(a - s, 2), 0.5)], frames
     return extras.smooth_track([(t - s, x) for t, x in zip(an["t"], an["tracks"][keys[0]]["x"])]), frames
 

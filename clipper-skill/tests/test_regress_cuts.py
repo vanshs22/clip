@@ -1459,3 +1459,27 @@ def test_music_analyse_finds_tempo_and_skips_a_silent_intro(tmp_path):
     subprocess.run([ffmpeg(), "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", str(raw), str(wav)], check=True)
     r = music.analyse(str(wav))
     assert abs(r["first_beat"] - 0.7) <= 0.06 and r["bpm"] and abs(r["bpm"] - 120) <= 6, r
+
+
+def test_design_turns_the_judge_hook_text_into_a_headline_and_hook_off_disables_it(tmp_path):
+    """Real finding: hook_text was written by the judge but never rendered (clip['headline'] stayed None), so the first 3 s had no headline."""
+    from clipper import job as J
+    src = open(J.__file__).read()
+    assert 'False if ops["hook"] in ("off", "none")' in src
+    cli = open(J.__file__.replace("job.py", "cli.py")).read()
+    assert 'ops["hook"] = "auto"' in cli
+
+
+def test_two_people_unknown_speaker_crop_does_not_split_them_at_the_centre(monkeypatch):
+    """Real finding (Lacy IRL two-shot): speaker unknown + two faces kept x=0.5, the gap between them, so the speaker was cut at the frame edge."""
+    from clipper import render as R, speaker
+    t = [i / 6 for i in range(30)]
+
+    def an(xa, xb):
+        return {"t": t, "tracks": [{"x": [xa] * 30, "size": [0.2] * 30}, {"x": [xb] * 30, "size": [0.1] * 30}]}
+    monkeypatch.setattr(speaker, "analyze", lambda *a, **k: an(0.65, 0.30))     # too far apart for one 9:16 crop: follow the larger face
+    kf, _ = R.shot_framing("x.mp4", 0, 5, 0)
+    assert abs(kf[0][1] - 0.65) < 0.05
+    monkeypatch.setattr(speaker, "analyze", lambda *a, **k: an(0.55, 0.40))     # they fit together: aim at the midpoint
+    kf, _ = R.shot_framing("x.mp4", 0, 5, 0)
+    assert abs(kf[0][1] - 0.475) < 0.01

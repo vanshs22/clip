@@ -499,7 +499,7 @@ def edit_clip(j, cid, ops, log=True):
     if "headline_full" in ops:  # keep the headline box on screen for the whole clip (working Shorts do), not only the first 3 s
         c["headline_full"] = ops["headline_full"] == "on"
     if "hook" in ops:  # the headline box text ("auto" = the judge's hook_text, else the title). NOT c["hook"]: that is the local hook SCORE the critics read
-        c["headline"] = ops["hook"]
+        c["headline"] = False if ops["hook"] in ("off", "none") else ops["hook"]
     if ops.get("regions"):  # {cam|cam2|game|ui: "x,y,w,h"} fractions of the SOURCE frame
         bad = set(ops["regions"]) - set(layouts.REGIONS)
         if bad:
