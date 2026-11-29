@@ -37,7 +37,7 @@ def load_config():
 
 from .platforms import CHOICES as PLATFORM_CHOICES
 COMMON = ("clips", "profile", "style", "model", "chat", "cookies", "transcript", "draft", "upscale", "speakers",
-          "quality", "style_file", "logo", "fade", "fast", "chat_full", "platform", "review", "lite", "transcript_source")
+          "quality", "style_file", "logo", "fade", "fast", "chat_full", "platform", "review", "lite", "transcript_source", "windows")
 
 
 def opts_of(a):
@@ -556,6 +556,25 @@ def cmd_learn(a):
     print(json.dumps(LN.priors(a.niche), indent=1, ensure_ascii=False))
 
 
+def cmd_fetch_plan(a):
+    """Pick the best windows of a long video from captions + comments + heatmap + live-chat spikes (no media), and write a download script for YOUR computer."""
+    from . import lite, score
+    work = Path(a.out)
+    info, words, tags, comments, lang = lite.fetch_scan_data(a.url, a.cookies, work / "scan")
+    d = float(info.get("duration") or 0)
+    n = score.clip_count(d, a.clips)
+    chat = lite.fetch_live_chat(a.url, a.cookies, work / "scan") if info.get("was_live") or info.get("live_status") in ("was_live", "is_live") else []
+    wins = lite.pick_windows(words, tags, comments, info.get("heatmap"), d, min(36, max(4, n * 3)), "gaming", chat=chat)
+    if not wins:
+        raise SystemExit("no captions, comments, heatmap or chat to pick windows from")
+    p = lite.write_fetch_plan(a.url, wins, work)
+    print(f"{len(wins)} windows ({sum(b - a_ for a_, b, _ in wins) / 60:.0f} min of {d / 3600:.1f} h), signals: chat {len(chat)} msgs, captions {len(words)} words, comments {len(comments)}")
+    for a_, b, why in wins[:12]:
+        print(f"  {hms(a_)}-{hms(b)}  {why}")
+    print(f"\nOn YOUR computer: python {p.name}   (BROWSER=chrome for age-restricted videos)   ->  windows/ folder")
+    print(f"Then here: clipper run URL --review --lite --windows <that folder>")
+
+
 def cmd_design(a):
     """Place zooms, pushes, jump cuts, sound effects and background music per clip (rules; every choice has a reason). --set FILE lets the model rewrite one clip's design."""
     from . import design as D, music as MU
@@ -941,7 +960,7 @@ def add_common(s):
     s.add_argument("--profile", choices=PROFILE_CHOICES, help="default: auto-detected from the content")
     s.add_argument("--style", choices=STYLE_CHOICES), s.add_argument("--style-file", help="JSON overrides for --style custom")
     s.add_argument("--model", help="light|balanced|quality|<whisper model>"), s.add_argument("--quality", choices=["draft", "normal", "high"])
-    s.add_argument("--chat"), s.add_argument("--cookies"), s.add_argument("--transcript"), s.add_argument("--logo"), s.add_argument("--fade", action="store_true"), s.add_argument("--transcript-source", choices=["auto", "whisper", "captions"], help="auto (default): YouTube captions for non-English videos in --lite mode, Whisper otherwise"), s.add_argument("--lite", action="store_true", help="pick moments from captions/comments/heatmap WITHOUT downloading the video, then download only those sections (long videos: minutes, not an hour)"), s.add_argument("--review", action="store_true", help="REVIEW MODE: the user approves clips, design, captions and the final video in order; nothing is exported before that"), s.add_argument("--platform", choices=PLATFORM_CHOICES, help="caption safe zone + length warning: universal (default) | tiktok | shorts | reels | none")
+    s.add_argument("--chat"), s.add_argument("--cookies"), s.add_argument("--transcript"), s.add_argument("--logo"), s.add_argument("--fade", action="store_true"), s.add_argument("--transcript-source", choices=["auto", "whisper", "captions"], help="auto (default): YouTube captions for non-English videos in --lite mode, Whisper otherwise"), s.add_argument("--windows", metavar="DIR", help="folder of win_<start>_<end>.mp4 files you downloaded yourself (see `clipper fetch-plan`): used on their original timeline instead of downloading"), s.add_argument("--lite", action="store_true", help="pick moments from captions/comments/heatmap WITHOUT downloading the video, then download only those sections (long videos: minutes, not an hour)"), s.add_argument("--review", action="store_true", help="REVIEW MODE: the user approves clips, design, captions and the final video in order; nothing is exported before that"), s.add_argument("--platform", choices=PLATFORM_CHOICES, help="caption safe zone + length warning: universal (default) | tiktok | shorts | reels | none")
     s.add_argument("--draft", action="store_true"), s.add_argument("--speakers", choices=["auto", "off"])
     s.add_argument("--upscale", choices=["auto", "ai", "off"], help="auto: lanczos+sharpen (default). ai: Real-ESRGAN, opt-in, LOOK at a frame: the default model cartoonises faces")
     s.add_argument("--fast", action="store_true", help="long sources (>15 min): transcribe only the windows loudness/chat/motion point at (about 3x --clips windows) instead of everything")
@@ -1038,6 +1057,8 @@ def main(argv=None):
     s.add_argument("--niche"), s.add_argument("--channels", nargs="*"), s.add_argument("--n", type=int, default=40), s.add_argument("--shorts", action="store_true", help="only videos of 61 s or less"), s.set_defaults(f=cmd_competitors)
     s = sp.add_parser("learn", help="learning memory: record a job's clips + what you did with them, show priors (n >= 5 only), log real outcomes")
     s.add_argument("--job"), s.add_argument("--niche"), s.add_argument("--outcome", nargs="+", metavar="JOB CLIP [VIEWS PCT]"), s.set_defaults(f=cmd_learn)
+    s = sp.add_parser("fetch-plan", help="pick the best windows of a long video (no media) and write a download script to run on YOUR computer")
+    s.add_argument("url"), s.add_argument("--cookies"), s.add_argument("--clips", type=int, default=0), s.add_argument("--out", default="fetch_plan"), s.set_defaults(f=cmd_fetch_plan)
     s = sp.add_parser("attention", help="short-attention viewer review of the rendered clips: stalls, dead first second, frame strip to look at")
     s.add_argument("job"), s.add_argument("clip", type=int, nargs="?"), s.set_defaults(f=cmd_attention)
     s = sp.add_parser("design", help="place zooms, pushes, jump cuts, sfx and music per clip (with reasons); --set FILE to rewrite one clip's design")

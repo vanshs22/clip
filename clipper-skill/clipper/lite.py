@@ -322,8 +322,53 @@ def stitch(parts, out):
     return secs
 
 
-def build_digest(url, dest, cookies, clips, profile="gaming"):
+WIN_NAME = re.compile(r"win_(\d+(?:\.\d+)?)_(\d+(?:\.\d+)?)\.mp4$")
+
+
+def window_files(folder):
+    """Window files downloaded on the user's own machine (`win_<start>_<end>.mp4`, seconds of the ORIGINAL video) -> [((start, end, "user"), path)] sorted by start."""
+    out = []
+    for f in sorted(Path(folder).glob("win_*.mp4")):
+        m = WIN_NAME.search(f.name)
+        if m:
+            out.append(((float(m.group(1)), float(m.group(2)), "user"), f))
+    return sorted(out, key=lambda x: x[0][0])
+
+
+FETCH_SCRIPT = """#!/usr/bin/env python3
+# Run this on YOUR computer (home IP): it downloads ONLY the windows clipper picked, one mp4 per window, then you send the folder back.
+# Needs: pip install -U yt-dlp   and ffmpeg on PATH. Use your browser's login for age-restricted videos: BROWSER=chrome (or firefox, edge, safari).
+import os, subprocess, sys
+URL = {url!r}
+WINDOWS = {windows!r}
+BROWSER = os.environ.get("BROWSER", "")
+os.makedirs("windows", exist_ok=True)
+for a, b in WINDOWS:
+    out = f"windows/win_{{a:.0f}}_{{b:.0f}}.mp4"
+    if os.path.exists(out):
+        continue
+    cmd = ["yt-dlp", "-f", "bv*[vcodec^=avc1][height<=1080]+ba/b", "--merge-output-format", "mp4", "--download-sections", f"*{{a:.0f}}-{{b:.0f}}", "--force-keyframes-at-cuts", "-N", "4", "-o", out]
+    if BROWSER:
+        cmd += ["--cookies-from-browser", BROWSER]
+    r = subprocess.run(cmd + ["--", URL])
+    print("OK" if r.returncode == 0 else f"FAILED {{a:.0f}}-{{b:.0f}} (retry later: a stream that just ended can 403 on sections)")
+print("done: send the 'windows' folder back")
+"""
+
+
+def write_fetch_plan(url, windows, out_dir):
+    """windows [(a, b, why)] -> out_dir/windows.json + fetch_windows.py for the user's machine. -> script path."""
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    jsave(out / "windows.json", {"url": url, "windows": [{"start": a, "end": b, "why": w} for a, b, w in windows]})
+    p = out / "fetch_windows.py"
+    p.write_text(FETCH_SCRIPT.format(url=url, windows=[(a, b) for a, b, _ in windows]))
+    return p
+
+
+def build_digest(url, dest, cookies, clips, profile="gaming", windows_dir=None):
     """The whole lite ingest. -> {"path", "sections", "meta", "info"}; raises SystemExit with a reason when no signal exists to pick moments from."""
+    Path(dest).mkdir(parents=True, exist_ok=True)
     info, words, tags, comments, lang = fetch_scan_data(url, cookies, Path(dest) / "scan")
     d = float(info.get("duration") or 0)
     if d <= 0:
@@ -331,9 +376,14 @@ def build_digest(url, dest, cookies, clips, profile="gaming"):
     n = score.clip_count(d, clips)
     chat = fetch_live_chat(url, cookies, Path(dest) / "scan") if info.get("was_live") or info.get("live_status") in ("was_live", "is_live") else []
     wins = pick_windows(words, tags, comments, info.get("heatmap"), d, min(36, max(4, n * 3)), profile, chat=chat)
-    if not wins:
+    if not wins and not windows_dir:
         raise SystemExit("lite scan found no captions, timestamped comments or heatmap for this video: use the full download (drop --lite)")
-    if os.environ.get("CLIPPER_LITE_DL", "full") == "sections":  # least bandwidth (needs a fast ffmpeg route to YouTube; slow through some proxies)
+    if windows_dir:  # the user downloaded the windows on their own machine: use those files on their original timeline (captions, chat and comments still align)
+        parts = window_files(windows_dir)
+        if not parts:
+            raise SystemExit(f"no win_<start>_<end>.mp4 files in {windows_dir}")
+        wins = [w for w, _ in parts]
+    elif os.environ.get("CLIPPER_LITE_DL", "full") == "sections":  # least bandwidth (needs a fast ffmpeg route to YouTube; slow through some proxies)
         parts = download_sections(url, wins, cookies, Path(dest) / "sections")
     else:  # one fast native download of the video, then cut the windows locally; nothing else is analysed
         src = ingest.download(url, dest, cookies, subs=False)  # chat was fetched (or skipped) in the scan step

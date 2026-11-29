@@ -1273,3 +1273,32 @@ def test_learning_priors_need_five_samples_and_replace_a_jobs_old_records(tmp_pa
     assert p["edits_asked"] == {"captions": 5} and p["n_clips"] == 8
     learn.record("j1", "gaming", clips[:1], approved_ids=[1])
     assert learn.priors("gaming")["n_clips"] == 1
+
+
+def test_window_files_follow_the_original_timeline_and_the_fetch_script_is_valid_python(tmp_path):
+    from clipper import lite
+    for name in ("win_5000_5090.mp4", "win_300_380.mp4", "notes.txt", "win_x_y.mp4"):
+        (tmp_path / name).write_bytes(b"x")
+    wf = lite.window_files(tmp_path)
+    assert [(a, b) for (a, b, _), _ in wf] == [(300.0, 380.0), (5000.0, 5090.0)]
+    p = lite.write_fetch_plan("https://youtu.be/abc", [(300.0, 380.0, "chat"), (5000.0, 5090.0, "heat")], tmp_path / "plan")
+    src = p.read_text()
+    compile(src, "fetch_windows.py", "exec")
+    assert "--download-sections" in src and '"--", URL' in src and "win_{a:.0f}_{b:.0f}.mp4" in src
+    assert json.loads((tmp_path / "plan" / "windows.json").read_text())["windows"][0] == {"start": 300.0, "end": 380.0, "why": "chat"}
+
+
+def test_build_digest_uses_user_downloaded_windows_on_their_original_clock(tmp_path, monkeypatch):
+    from clipper import lite
+    from tests.synth import make_video
+    wd = tmp_path / "windows"
+    wd.mkdir()
+    make_video(wd / "win_300_306.mp4", dur=6, size="320x568", a_windows=[(0, 6)])
+    make_video(wd / "win_900_905.mp4", dur=5, size="320x568", a_windows=[(0, 5)])
+    words = [{"w": "hello", "s": 301.0, "e": 301.4, "p": .5}, {"w": "again", "s": 901.0, "e": 901.4, "p": .5}, {"w": "gone", "s": 500.0, "e": 500.4, "p": .5}]
+    monkeypatch.setattr(lite, "fetch_scan_data", lambda *a, **k: ({"duration": 1200, "was_live": False}, words, [], [], "en"))
+    dg = lite.build_digest("https://youtu.be/x", tmp_path / "out", None, 3, windows_dir=wd)
+    secs = dg["sections"]
+    assert [(s["o_start"], s["o_end"]) for s in secs] == [(300.0, 306.0), (900.0, 905.0)]
+    kept = json.loads(Path(dg["captions_words"]).read_text())
+    assert [w["w"] for w in kept] == ["hello", "again"] and kept[0]["s"] == 1.0 and 6.9 < kept[1]["s"] < 7.2   # 'gone' (500 s) is outside every window

@@ -11,11 +11,11 @@ ART = {"ingest": "source.json", "transcribe": "transcript.json", "signals": "sig
        "select": "plan.json", "speakers": "speakers.json", "render": "render.json", "qc": "report.json"}
 DEFAULTS = {"clips": 0, "profile": "auto", "style": "auto", "model": "balanced", "chat": None, "cookies": None,
             "transcript": None, "fast": False, "chat_full": False, "draft": False, "upscale": "auto", "speakers": "auto",
-            "quality": "normal", "live_events": None, "style_file": None, "logo": None, "fade": False, "platform": "universal", "review": False, "lite": False, "transcript_source": "auto"}
+            "quality": "normal", "live_events": None, "style_file": None, "logo": None, "fade": False, "platform": "universal", "review": False, "lite": False, "transcript_source": "auto", "windows": None}
 # which options each stage's result depends on. Upstream stages are chained in automatically, so e.g. `clips` (select) invalidates
 # select/speakers?/render/qc but never ingest/transcribe/signals/candidates; `style` is only consulted at render time.
 STAGE_OPTS = {
-    "ingest": ("cookies", "chat_full", "lite"), "transcribe": ("model", "transcript", "fast", "transcript_source"), "signals": ("chat",),
+    "ingest": ("cookies", "chat_full", "lite", "windows"), "transcribe": ("model", "transcript", "fast", "transcript_source"), "signals": ("chat",),
     "candidates": ("profile", "live_events"),
     "select": ("clips", "upscale"),
     "speakers": ("speakers",), "render": ("draft", "style", "style_file", "logo", "fade", "quality", "upscale", "platform"), "qc": ("draft",),
@@ -540,7 +540,7 @@ def _ingest(j, o):
     check_disk(j.dir, float(os.environ.get("CLIPPER_MIN_FREE_GB", 2)))
     if o.get("lite") and re.match(r"https?://", str(o["src"])):  # moments from captions/comments/heatmap, then ONLY those sections are downloaded
         from . import lite
-        dg = lite.build_digest(o["src"], j.p("media"), o["cookies"], int(o.get("clips") or 0))
+        dg = lite.build_digest(o["src"], j.p("media"), o["cookies"], int(o.get("clips") or 0), windows_dir=o.get("windows"))
         info = probe(dg["path"])
         jsave(j.p("source.json"), {"path": dg["path"], "info": info, "meta": dg["meta"], "viewer_clips": None, "chat": dg.get("chat"), "fingerprint": file_fingerprint(dg["path"]), "heatmap": None,
                                    "sections": dg["sections"], "orig_duration": dg["meta"]["duration"], "url": o["src"],
