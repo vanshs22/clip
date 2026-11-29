@@ -20,8 +20,8 @@ PRESETS = {
     "kinetic":     dict(font="Poppins Bold", size=76, outline=6, words=4, mode="pop", anim="pop", bounce=10, hi=GREEN, dim="&H8C&", emph=YELLOW, mv=470),
     "highlighter": dict(font="Poppins Bold", size=68, outline=5, words=4, mode="pop", anim="fade", hi=BLACK, hi_outline=YELLOW, hi_bord=12, mv=430),
     "comic":       dict(font="Poppins ExtraBold", size=98, primary=YELLOW, hi=WHITE, outline=11, shadow=7, words=2, upper=True, mode="pop", anim="pop", bounce=22, rot=4, emph=PINK, mv=470),
-    "chat":        dict(font="Poppins Bold", size=54, outline=16, border=3, box_color="&H00E8A640", words=7, mode="chat", mv=330),
-    "cleanpro":    dict(font="Poppins Medium", size=58, outline=0, shadow=3, words=7, mode="plain", anim="fade", mv=310),
+    "chat":        dict(font="Poppins Bold", size=66, outline=16, border=3, box_color="&H00E8A640", words=7, mode="chat", mv=330),
+    "cleanpro":    dict(font="Poppins Medium", size=66, outline=0, shadow=3, words=7, mode="plain", anim="fade", mv=310),
     "stagedir":    dict(font="Poppins ExtraBold", size=104, outline=10, words=2, upper=True, mode="pop", anim="pop", bounce=16, hi=ORANGE, emph=CYAN, emoji=1, align=5, pos="seam"),
     # --- older presets (kept so saved jobs and aliases still render; not offered by default)
     "bold_pop":        dict(size=86, outline=7, words=3, upper=True, anim="pop", emph=ORANGE, emoji=1),

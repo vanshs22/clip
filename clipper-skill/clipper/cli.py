@@ -645,7 +645,7 @@ def cmd_design(a):
             dz = json.loads(Path(a.set).read_text())
             dz["by"] = "model"
         else:
-            dz = D.propose(c, words, plan.get("profile", ""), cuts, cat, not a.no_music, MU.trend_moods(MU.load_trends()), a.music_title)
+            dz = D.propose(c, words, plan.get("profile", ""), cuts, cat, not a.no_music, MU.trend_moods(MU.load_trends()), a.music_title, jload(j.p("signals.json")))
             if a.music_file:
                 dz["music"] = {"file": str(Path(a.music_file).resolve()), "title": Path(a.music_file).stem, "license": "user-supplied", "source": "user"}
         J.edit_clip(j, c["id"], {"design": {**dz, "music": dz.get("music") if "music" in dz else None} if (a.no_music or "music" in dz) else {k: v for k, v in dz.items() if k != "music"}})

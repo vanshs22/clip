@@ -402,6 +402,8 @@ def edit_clip(j, cid, ops, log=True):
         if errs:
             raise SystemExit("design rejected, nothing applied:\n  " + "\n  ".join(errs))
         c["zooms"], c["sfx"] = clean["zooms"], clean.get("sfx", True)
+        if "cues" in dz:
+            c["cues"] = clean["cues"]
         if "tighten" in clean:
             c["tighten"] = clean["tighten"]
         if "music" in dz:

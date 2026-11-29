@@ -312,7 +312,8 @@ def _tightened(src, clip, out_dir, words, cuts, cap=30):
     z2.sort(key=lambda z: z["t"])
     co = clip.get("cold_open")
     co2 = {"a": fn(co["a"]), "b": fn(co["b"])} if co and not any(g0 <= co["a"] <= g1 or g0 <= co["b"] <= g1 for g0, g1 in rem) else None  # teaser times on the new clock
-    c2 = {**clip, "cold_open": co2, "tighten": False, "final_start": 0.0, "final_end": round(new_dur, 3), "zooms": z2, "tight_key": digest(rem), "focus_auto": None, "tightened_s": round(gone, 2)}
+    cu2 = [{**q, "s": fn(q["s"]), "e": fn(q["e"])} for q in clip.get("cues") or [] if not any(g0 <= q["s"] <= g1 for g0, g1 in rem)]   # stage directions follow the picture through the cuts (fn gives the new clip-relative time)
+    c2 = {**clip, "cues": cu2, "cold_open": co2, "tighten": False, "final_start": 0.0, "final_end": round(new_dur, 3), "zooms": z2, "tight_key": digest(rem), "focus_auto": None, "tightened_s": round(gone, 2)}
     return str(tmp), c2, w2, [round(fn(c), 3) for c in cuts if s < c < e and not any(g0 <= c <= g1 for g0, g1 in rem)]
 
 

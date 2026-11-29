@@ -96,7 +96,42 @@ def lull_range(clip, words):
     return best
 
 
-def propose(clip, words, profile="", cuts=(), cat=None, music_ok=True, trend=(), music_title=None):
+CUE_GROUPS = {"crash": "*CRASH*", "explosion": "*BOOM*", "gunfire": "*SHOTS*", "scream": "*SCREAM*", "crowd": "*CROWD*", "laughter": "*LAUGHS*", "siren": "*SIREN*", "music": None}
+CUE_OCR = {"wasted": "*WASTED*", "busted": "*BUSTED*", "mission passed": "*MISSION PASSED*", "eliminated": "*ELIMINATED*", "victory": "*VICTORY*", "game over": "*GAME OVER*", "you died": "*YOU DIED*"}
+LAUGH_TOK = re.compile(r"^(ha(ha)+h?|ha ha|hehe+|hihi+|lol|lmao|हा(हा)+|हाहा+|हीही+)[.!?]*$", re.I)
+SCREAM_TOK = re.compile(r"^(a{3,}h*|aa+h+|ahh+|ऐ{2,}|आ{3,}|अरे{2,}|nooo+|नहीं{2,})[.!?]*$", re.I)
+CUE_MIN_GAP, CUE_MAX = 3.0, 3
+
+
+def auto_cues(clip, words, signals=None):
+    """Stage directions for non-speech beats, shown as a pill above the captions: from detected sound groups (crash/explosion/scream/... when the sound model ran), on-screen banner
+    words (WASTED, BUSTED...), and the streamer's own laughter/screams in the transcript. Times are SOURCE seconds like words. At most CUE_MAX, CUE_MIN_GAP apart, never in the first
+    1 s or last 1 s. -> [{"s","e","text"}]. A suggestion shown in `design`; nothing is invented when no signal exists."""
+    s, e = clip["final_start"], clip["final_end"]
+    cand = []
+    for g, ts in ((signals or {}).get("event_groups") or {}).items():
+        txt = CUE_GROUPS.get(g)
+        cand += [(float(t), txt) for t in ts if txt and s + 1 <= float(t) <= e - 1]
+    for t, ws in ((signals or {}).get("ocr_hits") or {}).items():
+        for w in ws if isinstance(ws, list) else [ws]:
+            txt = CUE_OCR.get(str(w).lower())
+            if txt and s + 1 <= float(t) <= e - 1:
+                cand.append((float(t), txt))
+    for w in words:
+        if s + 1 <= w["s"] <= e - 1:
+            tok = w["w"].strip()
+            if LAUGH_TOK.match(tok):
+                cand.append((w["s"], "*LAUGHS*"))
+            elif SCREAM_TOK.match(tok):
+                cand.append((w["s"], "*SCREAMS*"))
+    out = []
+    for t, txt in sorted(cand):
+        if all(abs(t - c["s"]) >= CUE_MIN_GAP for c in out):
+            out.append({"s": round(t, 2), "e": round(t + 1.4, 2), "text": txt})
+    return out[:CUE_MAX]
+
+
+def propose(clip, words, profile="", cuts=(), cat=None, music_ok=True, trend=(), music_title=None, signals=None):
     """-> the design dict (zooms, sfx, tighten, music, why). `words`: the full transcript; `cuts`: source scene cuts (not used for placement here, the renderer drops zooms near a cut)."""
     s, e = clip["final_start"], clip["final_end"]
     d = e - s
@@ -139,7 +174,10 @@ def propose(clip, words, profile="", cuts=(), cat=None, music_ok=True, trend=(),
         why.append(f"music: '{m['title']}' ({'/'.join(m['mood'])}, {m['license']})" + (" PLACEHOLDER bed: add real tracks with `clipper music add`" if m.get("placeholder") else ""))
     elif music_ok:
         why.append("no music: library is empty (`clipper music beds` makes placeholders, `clipper music add` adds real tracks)")
-    return {"zooms": zooms, "sfx": True, "tighten": tighten, "music": m, "why": why, "music_options": [{"title": e["title"], "mood": e["mood"], "license": e["license"], "placeholder": bool(e.get("placeholder"))} for e in opts]}
+    cues = auto_cues(clip, words, signals)
+    if cues:
+        why.append("stage directions: " + ", ".join(f"{c['text']} at {c['s'] - s:.1f}s" for c in cues))
+    return {"zooms": zooms, "sfx": True, "tighten": tighten, "cues": cues, "music": m, "why": why, "music_options": [{"title": e["title"], "mood": e["mood"], "license": e["license"], "placeholder": bool(e.get("placeholder"))} for e in opts]}
 
 
 def validate(d, dur):
@@ -156,4 +194,12 @@ def validate(d, dur):
         zs.append(_zoom(z["kind"], t))
     if len(zs) > MAX_EVENTS + 2:
         errs.append(f"too many zoom events ({len(zs)}): more than {MAX_EVENTS + 2} reads as noise")
-    return ({"zooms": sorted(zs, key=lambda z: z["t"]), **{k: d[k] for k in ("sfx", "tighten") if isinstance(d.get(k), bool)}}, errs)
+    cues = []
+    for k, c in enumerate(d.get("cues") or []):
+        if not (isinstance(c, dict) and isinstance(c.get("s"), (int, float)) and isinstance(c.get("text"), str) and 0 < len(c["text"]) <= 24):
+            errs.append(f"cues[{k}]: needs numeric s (source seconds) and a text of 1-24 characters")
+            continue
+        cues.append({"s": float(c["s"]), "e": float(c.get("e", c["s"] + 1.4)), "text": c["text"]})
+    if len(cues) > CUE_MAX + 2:
+        errs.append(f"too many stage directions ({len(cues)})")
+    return ({"zooms": sorted(zs, key=lambda z: z["t"]), "cues": cues, **{k: d[k] for k in ("sfx", "tighten") if isinstance(d.get(k), bool)}}, errs)

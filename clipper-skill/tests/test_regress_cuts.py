@@ -1404,3 +1404,32 @@ def test_tunnel_help_has_the_exact_commands_and_binds_to_localhost():
     t = PP.tunnel_help("me@vps.example", 1090)
     assert "ssh -N -R 127.0.0.1:1090" in t and "ExitOnForwardFailure=yes" in t and "me@vps.example" in t
     assert "CLIPPER_PROXY=socks5h://127.0.0.1:1090" in t and "0.0.0.0" in t       # the warning names the dangerous bind
+
+
+def test_auto_cues_from_laughter_sound_groups_and_banners_are_spaced_and_bounded():
+    from clipper import design
+    ws = words(["well that was something", ("hahaha", 0.5), "no way", "aaaah", "ok moving on to the next thing now", "lol"])
+    s, e = ws[0]["s"], ws[-1]["e"] + 0.5
+    clip = {"final_start": s, "final_end": e}
+    cues = design.auto_cues(clip, ws)
+    assert [c["text"] for c in cues] == ["*LAUGHS*"] and cues[0]["s"] >= s + 1     # the scream 2.3 s later is too close, the closing lol is inside the last second
+    sig = {"event_groups": {"crash": [s + 2.0], "music": [s + 3.0]}, "ocr_hits": {str(s + 5.0): ["WASTED"], str(s + 5.5): ["nothing"]}}
+    c2 = design.auto_cues(clip, [], sig)
+    assert [c["text"] for c in c2] == ["*CRASH*", "*WASTED*"]                       # 'music' has no cue text; unknown banner words are ignored
+    assert all(b["s"] - a["s"] >= design.CUE_MIN_GAP for a, b in zip(cues, cues[1:])) and len(design.auto_cues(clip, ws, sig)) <= design.CUE_MAX
+    clean, errs = design.validate({"cues": [{"s": 10.0, "text": "*BOOM*"}, {"s": "x", "text": "bad"}]}, 30)
+    assert clean["cues"] == [{"s": 10.0, "e": 11.4, "text": "*BOOM*"}] and errs
+
+
+def test_tightening_moves_stage_directions_with_the_picture():
+    from clipper import render as R
+    from tests.synth import make_video
+    import tempfile, pathlib
+    d = pathlib.Path(tempfile.mkdtemp())
+    v = d / "v.mp4"
+    make_video(v, dur=20, size="320x568", a_windows=[(0, 20)])
+    ws = words([("one two three four.", 3.0), "five six seven eight nine ten."])
+    clip = {"id": 1, "final_start": 0.5, "final_end": 18.0, "zooms": [], "cues": [{"s": 12.0, "e": 13.4, "text": "*BOOM*"}], "tighten": True}
+    t = R._tightened(str(v), clip, d, ws, [])
+    if t:   # a 3 s pause was removed before the cue, so it moves earlier on the new clock
+        assert t[1]["cues"] and t[1]["cues"][0]["s"] < 12.0 - 0.5 - 1.0
