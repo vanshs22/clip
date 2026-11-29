@@ -161,12 +161,15 @@ def fetch_live_chat(url, cookies, work):
     work.mkdir(parents=True, exist_ok=True)
     try:
         import time
-        for attempt in range(2):  # YouTube rate-limits the replay (HTTP 429) right after the metadata calls: wait once and try again
+        have = next((p for p in sorted(work.glob("chat*.live_chat.json")) if p.stat().st_size > 0), None)
+        if have:  # a replay already on disk (earlier scan of this video) is reused: the endpoint rate-limits repeat fetches and a 6 h replay takes minutes
+            return ingest.load_chat(have)
+        for attempt in range(3):  # YouTube rate-limits the replay (HTTP 429) right after the metadata calls: wait and try again
             r = _yt(cookies, "--skip-download", "--write-subs", "--sub-langs", "live_chat", "-o", str(work / "chat"), url, timeout=3600)
             f = next(iter(sorted(work.glob("chat*.live_chat.json"))), None)
             if f or "429" not in (r.stderr or ""):
                 break
-            time.sleep(45)
+            time.sleep(60)
         if not f:
             note_skipped("live chat", "no replay returned (" + ((r.stderr or "").strip().splitlines() or ["none"])[-1][:100] + "): windows are picked without chat")
         return ingest.load_chat(f) if f else []

@@ -1501,3 +1501,11 @@ def test_critic_packet_uses_the_rendered_length():
 def test_caption_mask_hides_profanity_in_text_only():
     from clipper import captions as C
     assert C.mask("fucking") == "f******" and C.mask("Shit,") == "S***," and C.mask("hello") == "hello"
+
+
+def test_live_chat_replay_on_disk_is_reused(tmp_path, monkeypatch):
+    """Real finding: a second scan of the same VOD hit YouTube's 429 and ran with 'chat 0 msgs' although the replay was already on disk."""
+    from clipper import lite
+    (tmp_path / "chat.live_chat.json").write_text('{"replayChatItemAction":{"actions":[],"videoOffsetTimeMsec":"1000"}}\n')
+    monkeypatch.setattr(lite, "_yt", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not call yt-dlp")))
+    lite.fetch_live_chat("u", None, tmp_path)
