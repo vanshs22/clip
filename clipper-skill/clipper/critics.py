@@ -475,7 +475,7 @@ def apply_fixes(j, log=print):
         if f["severity"] == "minor" and not f.get("edit"):
             continue
         if f.get("edit") and key not in st and f["clip"] not in touched:  # one structural change per clip per round: re-measure before the next
-            J.edit_clip(j, f["clip"], f["edit"])
+            J.edit_clip(j, f["clip"], f["edit"], log=False)
             st.append(key)
             touched.add(f["clip"])
             applied.append(f"clip {f['clip']}: {f['code']} -> {edit_cli(j.id, f)}")

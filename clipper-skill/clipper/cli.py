@@ -519,6 +519,43 @@ def cmd_viral(a):
         raise SystemExit(1)
 
 
+def cmd_competitors(a):
+    """Scan a niche (and channels) for outlier videos from public metadata: what they share. Metadata only; patterns, not causes."""
+    from . import competitors as CP
+    home = Path(os.environ.get("CLIPPER_HOME") or Path.home() / ".clipper") / "competitors"
+    rep = CP.scan(a.niche, a.channels or (), a.n, home, a.shorts)
+    print(json.dumps({"niche": rep["niche"], "videos": rep["n_videos"], "errors": rep["errors"], "fingerprint": rep["fingerprint"], "note": rep["note"]}, indent=1, ensure_ascii=False))
+    for x in rep["top"][:10]:
+        print(f"{x['outlier']:>7}x  {x['views']:>10,} views  {x.get('duration') or '?':>5}s  {x['channel'][:22]:22}  {x['title'][:70]}")
+
+
+def cmd_learn(a):
+    """Learning memory: --job JOB records what we made and what you did with it; --show prints priors (only where n >= 5); --outcome logs real results."""
+    from . import learn as LN
+    if a.outcome:
+        job, clip, views, pct = (a.outcome + [None, None])[:4]
+        LN.record_outcome(job, int(clip), views=int(views) if views else None, avg_viewed=float(pct) if pct else None)
+        print("outcome stored")
+        return
+    if a.job:
+        j = get(argparse.Namespace(job=a.job))
+        plan = jload(j.p("plan.json"))
+        st = jload(j.p("stages.json")) or {}
+        approved = [int(x) for x in ((st.get("approvals") or {}).get("clips", {}) or {}).get("ids", [])] if isinstance(st.get("approvals"), dict) else []
+        edits = {}
+        lp = j.p("edits.log.jsonl")
+        if lp.exists():
+            for line in lp.read_text().splitlines():
+                try:
+                    e = json.loads(line)
+                    edits.setdefault(e["clip"], []).extend(e["ops"])
+                except ValueError:
+                    pass
+        n = LN.record(j.id, plan.get("profile") or "auto", [c for c in plan["clips"]], approved, edits)
+        print(f"recorded {n} clips from {j.id} (approved ids: {approved or 'none recorded'})")
+    print(json.dumps(LN.priors(a.niche), indent=1, ensure_ascii=False))
+
+
 def cmd_design(a):
     """Place zooms, pushes, jump cuts, sound effects and background music per clip (rules; every choice has a reason). --set FILE lets the model rewrite one clip's design."""
     from . import design as D, music as MU
@@ -997,6 +1034,10 @@ def main(argv=None):
     s = sp.add_parser("viral", help="viral card per clip: estimate + opening + stranger test + a separate critic + pairwise ranking -> ship / revise / drop")
     s.add_argument("job"), s.add_argument("--clip", type=int), s.add_argument("--packet", action="store_true", help="print the critic packets"), s.add_argument("--critic", metavar="FILE"), s.add_argument("--pairs", metavar="FILE")
     s.add_argument("--check", action="store_true", help="exit 1 unless every clip ships"), s.set_defaults(f=cmd_viral)
+    s = sp.add_parser("competitors", help="scan a niche / channels for outlier videos (public metadata only): lengths, title patterns, what they share")
+    s.add_argument("--niche"), s.add_argument("--channels", nargs="*"), s.add_argument("--n", type=int, default=40), s.add_argument("--shorts", action="store_true", help="only videos of 61 s or less"), s.set_defaults(f=cmd_competitors)
+    s = sp.add_parser("learn", help="learning memory: record a job's clips + what you did with them, show priors (n >= 5 only), log real outcomes")
+    s.add_argument("--job"), s.add_argument("--niche"), s.add_argument("--outcome", nargs="+", metavar="JOB CLIP [VIEWS PCT]"), s.set_defaults(f=cmd_learn)
     s = sp.add_parser("attention", help="short-attention viewer review of the rendered clips: stalls, dead first second, frame strip to look at")
     s.add_argument("job"), s.add_argument("clip", type=int, nargs="?"), s.set_defaults(f=cmd_attention)
     s = sp.add_parser("design", help="place zooms, pushes, jump cuts, sfx and music per clip (with reasons); --set FILE to rewrite one clip's design")

@@ -1,6 +1,6 @@
 """Resumable pipeline. Every stage writes one artifact; a stage whose artifact exists is skipped.
 So a crash, a failed render or an edit never repeats download, transcription or analysis."""
-import concurrent.futures as cf, os, re, shutil, time, uuid
+import concurrent.futures as cf, json, os, re, shutil, time, uuid
 from pathlib import Path
 from . import chat as chat_mod, edges, ingest, judge, layouts, render as R, score, signals as S, transcribe as T
 from .util import check_disk, digest, file_fingerprint, hms, jload, jsave, log_event, note_skipped, pid_alive, probe, skipped, validate_source
@@ -358,12 +358,18 @@ def _source_motion(j, c):
         return None
 
 
-def edit_clip(j, cid, ops):
+def edit_clip(j, cid, ops, log=True):
     """The single place clips are modified (CLI, MCP and critic auto-fixes all come here). Invalidates only the render."""
     from . import boundaries as B, extras
     bad = set(ops) - EDIT_KEYS
     if bad:
         raise SystemExit(f"unknown edit op(s): {sorted(bad)}")
+    if log:  # what the USER asked for in chat (auto-fixes pass log=False): the learning memory counts the edits people keep asking for
+        try:
+            with open(j.p("edits.log.jsonl"), "a") as f:
+                f.write(json.dumps({"clip": cid, "ops": sorted(k for k, v in ops.items() if v is not None)}) + "\n")
+        except OSError:
+            pass
     plan, words = jload(j.p("plan.json")), jload(j.p("transcript.json"))["words"]
     c = next((c for c in plan["clips"] if c["id"] == cid), None)
     if c is None:

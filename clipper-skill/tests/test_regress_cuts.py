@@ -1246,3 +1246,30 @@ def test_viral_critic_validation_and_pairwise_tournament():
     assert VC.validate_critic({"veto": False, "top_risk": "x", "hook_2s": True, "would_share": True, "score": 7}) == []
     assert VC.validate_critic({"veto": "no", "score": 11}) and VC.validate_critic({})
     assert VC.tournament([{"a": 1, "b": 2, "winner": 2}, {"a": 2, "b": 3, "winner": 2}, {"a": 1, "b": 3, "winner": 3}]) == [2, 3, 1]
+
+
+def test_competitor_ranking_uses_the_channels_own_baseline_and_fingerprints_with_counts():
+    from clipper import competitors as C
+    rows = [{"id": str(i), "title": t, "views": v, "duration": d, "channel": ch} for i, (t, v, d, ch) in enumerate([
+        ("Agent00 Is ALREADY Using Cheat Codes 😭", 3_500_000, 8, "Small"), ("a clip", 3_000, 20, "Small"), ("another", 2_500, 18, "Small"), ("third", 2_800, 15, "Small"),
+        ("Big channel video", 900_000, 600, "Big"), ("Big two", 1_000_000, 500, "Big"), ("Big three", 950_000, 700, "Big")])]
+    r = C.rank(rows)
+    assert r[0]["id"] == "0" and r[0]["outlier"] > 100 and r[0]["short"] and r[0]["feat"]["emoji"]      # a small channel's breakout beats the big channel's normal video
+    assert C.rank([{"id": "x", "title": "t", "views": None, "duration": 1, "channel": "c"}]) == []
+    fp = C.fingerprint(r, top=4)
+    assert fp["n"] == 4 and "emoji" in fp and C.fingerprint(r[:2])["n"] == 2 and "note" in C.fingerprint(r[:2])
+    f = C.title_features("IShowSpeed Plays GTA 6 for the First Time 😭")
+    assert f["emoji"] and f["named"] and f["angle"]
+
+
+def test_learning_priors_need_five_samples_and_replace_a_jobs_old_records(tmp_path, monkeypatch):
+    from clipper import learn
+    monkeypatch.setenv("CLIPPER_MEMORY", str(tmp_path / "m.json"))
+    mk = lambda i, style, ok: {"id": i, "final_start": 0, "final_end": 20, "caption": {"style": style}, "layout": "split", "judge": {"hook_type": "reaction"}}
+    clips = [mk(i, "seam", True) for i in range(1, 7)] + [mk(7, "comic", False), mk(8, "comic", False)]
+    learn.record("j1", "gaming", clips, approved_ids=range(1, 7), edits={1: ["captions"], 2: ["captions"], 3: ["captions"], 4: ["captions"], 5: ["captions"]})
+    p = learn.priors("gaming")
+    assert p["style"]["seam"]["rate"] == 1.0 and "comic" not in p["style"]         # n=2 is not learned from
+    assert p["edits_asked"] == {"captions": 5} and p["n_clips"] == 8
+    learn.record("j1", "gaming", clips[:1], approved_ids=[1])
+    assert learn.priors("gaming")["n_clips"] == 1
