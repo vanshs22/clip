@@ -473,6 +473,52 @@ def cmd_more(a):
     print(f"{len(added)} new clip(s) -> clipper render {j.id} (judge them first if the job is in review mode)")
 
 
+def cmd_viral(a):
+    """Viral card per clip: estimate + opening + stranger test + a SEPARATE critic + pairwise ranking -> ship / revise / drop / needs_critic."""
+    from . import viralcard as VC, virality as V, critics as CR, boundaries as B_
+    j = get(a)
+    plan, words = jload(j.p("plan.json")), jload(j.p("transcript.json"))["words"]
+    cuts = (jload(j.p("signals.json")) or {}).get("cuts", [])
+    ren = jload(j.p("render.json")) or {"files": {}}
+    clips = [c for c in plan["clips"] if not c.get("dropped")]
+    def wtxt(c):
+        wf = Path((ren.get("files") or {}).get(str(c["id"])) or "").with_name(f"clip_{c['id']:02d}.words.json")
+        return " ".join(w["w"] for w in json.loads(wf.read_text())) if wf.exists() else c.get("text", "")
+    if a.critic:
+        sub = json.loads(Path(a.critic).read_text())
+        errs = VC.validate_critic(sub)
+        if errs:
+            raise SystemExit("; ".join(errs))
+        jsave(j.p("review", "viral", f"critic_{a.clip:02d}.json"), sub)
+        print(f"critic for clip {a.clip} stored")
+        return
+    if a.pairs:
+        pr = json.loads(Path(a.pairs).read_text())
+        jsave(j.p("review", "viral", "pairs.json"), {"pairs": pr, "rank": VC.tournament(pr)})
+        print("pairwise rank:", VC.tournament(pr))
+        return
+    if a.packet:
+        from . import attention as AT
+        for c in clips:
+            f = (ren.get("files") or {}).get(str(c["id"]))
+            png = j.p("review", "attention", f"clip_{c['id']:02d}.png")
+            print(f"--- clip {c['id']} (give a FRESH sub-agent ONLY this text and the image {png}; store its JSON with: clipper viral {j.id} --clip {c['id']} --critic FILE)\n{VC.critic_packet(c, png, wtxt(c))}\n")
+        return
+    pairs = jload(j.p("review", "viral", "pairs.json")) or {}
+    rank = {cid: n + 1 for n, cid in enumerate(pairs.get("rank", []))}
+    out = []
+    for c in clips:
+        v = V.score(c)
+        op = [(s_, code) for s_, code, *_ in CR.opening_findings(c, words, cuts)]
+        d, why = VC.decide(v, op, jload(j.p("review", "blind", f"clip_{c['id']:02d}.json")), VC._rec(j, "critic", c["id"]),
+                           jload(j.p("review", "verify", f"clip_{c['id']:02d}.json")), rank.get(c["id"]))
+        out.append({"clip": c["id"], "virality": v["virality"], "decision": d, "why": why, "title": c.get("title")})
+        print(f"clip {c['id']:>2} {d.upper():12} virality {v['virality']:>3}  {c.get('title') or ''}\n          " + "; ".join(why))
+    jsave(j.p("review", "viral", "cards.json"), {"cards": out, "note": "an ESTIMATE until outcomes import has real view data"})
+    if a.check and any(o["decision"] != "ship" for o in out):
+        raise SystemExit(1)
+
+
 def cmd_design(a):
     """Place zooms, pushes, jump cuts, sound effects and background music per clip (rules; every choice has a reason). --set FILE lets the model rewrite one clip's design."""
     from . import design as D, music as MU
@@ -948,6 +994,9 @@ def main(argv=None):
     s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--submit", metavar="FILE"), s.set_defaults(f=cmd_blind)
     s = sp.add_parser("more", help="the next-best moments of the same video, appended as new clips")
     s.add_argument("job"), s.add_argument("n", type=int, nargs="?", default=5), s.set_defaults(f=cmd_more)
+    s = sp.add_parser("viral", help="viral card per clip: estimate + opening + stranger test + a separate critic + pairwise ranking -> ship / revise / drop")
+    s.add_argument("job"), s.add_argument("--clip", type=int), s.add_argument("--packet", action="store_true", help="print the critic packets"), s.add_argument("--critic", metavar="FILE"), s.add_argument("--pairs", metavar="FILE")
+    s.add_argument("--check", action="store_true", help="exit 1 unless every clip ships"), s.set_defaults(f=cmd_viral)
     s = sp.add_parser("attention", help="short-attention viewer review of the rendered clips: stalls, dead first second, frame strip to look at")
     s.add_argument("job"), s.add_argument("clip", type=int, nargs="?"), s.set_defaults(f=cmd_attention)
     s = sp.add_parser("design", help="place zooms, pushes, jump cuts, sfx and music per clip (with reasons); --set FILE to rewrite one clip's design")

@@ -1225,3 +1225,24 @@ def test_cam_super_resolution_renders_and_is_much_sharper_than_lanczos(tmp_path)
     out = R.render_clip(str(v), clip, tmp_path, [], info, draft=False, opts={"quality": q, "src_fp": "x"})
     assert Path(out).exists() and abs(probe(str(out))["duration"] - 2.0) < 0.3
     assert list(tmp_path.glob("camsr_*.mp4")), "the super-resolved cam clip should have been built"
+
+
+def test_viral_decision_needs_a_separate_critic_and_respects_vetoes():
+    from clipper import viralcard as VC
+    v = {"virality": 72}
+    ok_critic = {"veto": False, "top_risk": "none", "hook_2s": True, "would_share": True, "score": 8}
+    assert VC.decide(v, [], {"passed": True}, None)[0] == "needs_critic"
+    assert VC.decide(v, [], {"passed": True}, ok_critic)[0] == "ship"
+    assert VC.decide({"virality": 50}, [], {"passed": True}, ok_critic)[0] == "revise"
+    d, why = VC.decide(v, [], {"passed": True}, {**ok_critic, "veto": True, "top_risk": "no context"})
+    assert d == "revise" and any("no context" in w for w in why)
+    assert VC.decide({"virality": 40}, [], None, {**ok_critic, "veto": True})[0] == "drop"
+    assert VC.decide(v, [("major", "slow_open")], {"passed": True}, ok_critic)[0] == "revise"
+    assert VC.decide(v, [], {"passed": False, "verdict": "retry", "next": "start earlier"}, ok_critic)[0] == "revise"
+
+
+def test_viral_critic_validation_and_pairwise_tournament():
+    from clipper import viralcard as VC
+    assert VC.validate_critic({"veto": False, "top_risk": "x", "hook_2s": True, "would_share": True, "score": 7}) == []
+    assert VC.validate_critic({"veto": "no", "score": 11}) and VC.validate_critic({})
+    assert VC.tournament([{"a": 1, "b": 2, "winner": 2}, {"a": 2, "b": 3, "winner": 2}, {"a": 1, "b": 3, "winner": 3}]) == [2, 3, 1]
