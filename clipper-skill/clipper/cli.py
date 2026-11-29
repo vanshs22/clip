@@ -575,6 +575,19 @@ def cmd_fetch_plan(a):
     print(f"Then here: clipper run URL --review --lite --windows <that folder>")
 
 
+def cmd_cookies(a):
+    """Check a cookies.txt (no values printed) and, with --probe, whether yt-dlp can read a public video's metadata with it. Export tip: private window, log in, open youtube.com/robots.txt, export, CLOSE the window."""
+    from . import ingest as IG
+    from .util import run
+    h = IG.cookie_health(a.file)
+    print(json.dumps(h, indent=1))
+    if a.probe:
+        yd = IG.ytdlp()
+        r = run([*yd, "--skip-download", "--print", "%(id)s|%(age_limit)s|%(title).40s", *IG.YT, *IG._cookies(a.file), "--", a.probe], timeout=120) if yd else None
+        print("probe:", (r.stdout.strip() or (r.stderr.strip().splitlines() or ["no output"])[-1][:160]) if r else "yt-dlp missing")
+        print("A metadata probe passing does NOT prove the media downloads: a datacenter IP can still get HTTP 403 on video data (see `clipper fetch-plan` and the PO-token note in SKILL.md).")
+
+
 def cmd_design(a):
     """Place zooms, pushes, jump cuts, sound effects and background music per clip (rules; every choice has a reason). --set FILE lets the model rewrite one clip's design."""
     from . import design as D, music as MU
@@ -1059,6 +1072,8 @@ def main(argv=None):
     s.add_argument("--job"), s.add_argument("--niche"), s.add_argument("--outcome", nargs="+", metavar="JOB CLIP [VIEWS PCT]"), s.set_defaults(f=cmd_learn)
     s = sp.add_parser("fetch-plan", help="pick the best windows of a long video (no media) and write a download script to run on YOUR computer")
     s.add_argument("url"), s.add_argument("--cookies"), s.add_argument("--clips", type=int, default=0), s.add_argument("--out", default="fetch_plan"), s.set_defaults(f=cmd_fetch_plan)
+    s = sp.add_parser("cookies", help="check a cookies.txt (login cookies present, expiry; no values printed), optionally probe a video")
+    s.add_argument("file"), s.add_argument("--probe", metavar="URL"), s.set_defaults(f=cmd_cookies)
     s = sp.add_parser("attention", help="short-attention viewer review of the rendered clips: stalls, dead first second, frame strip to look at")
     s.add_argument("job"), s.add_argument("clip", type=int, nargs="?"), s.set_defaults(f=cmd_attention)
     s = sp.add_parser("design", help="place zooms, pushes, jump cuts, sfx and music per clip (with reasons); --set FILE to rewrite one clip's design")

@@ -47,6 +47,36 @@ def _cookies(c):
     if not c:
         return []
     return ["--cookies-from-browser", c.split(":", 1)[1]] if str(c).startswith("browser:") and re.fullmatch(r"browser:[a-z]+", str(c)) else ["--cookies", str(c)]
+KEY_COOKIES = ("SID", "__Secure-1PSID", "__Secure-3PSID", "LOGIN_INFO", "SAPISID")
+
+
+def cookie_health(path, now=None):
+    """Read a Netscape cookies.txt WITHOUT printing any value. -> {"ok": bool, "present": [...], "missing": [...], "expires_in_days": {name: days}, "problems": [...]}.
+    A file with the login cookies missing, or expired, is a signed-out export and will not unlock age-gated videos."""
+    import time
+    now = now or time.time()
+    seen = {}
+    try:
+        for line in Path(path).read_text(errors="ignore").splitlines():
+            line = line[len("#HttpOnly_"):] if line.startswith("#HttpOnly_") else line   # curl/Chrome mark HttpOnly cookies with this prefix: they are real cookies
+            f = line.split("\t")
+            if len(f) >= 7 and not line.startswith("#") and ("youtube.com" in f[0] or "google.com" in f[0]):
+                try:
+                    seen[f[5]] = int(f[4])
+                except ValueError:
+                    pass
+    except OSError as e:
+        return {"ok": False, "present": [], "missing": list(KEY_COOKIES), "expires_in_days": {}, "problems": [f"cannot read the file: {e}"]}
+    present = [k for k in KEY_COOKIES if k in seen]
+    missing = [k for k in KEY_COOKIES if k not in seen]
+    days = {k: round((seen[k] - now) / 86400, 1) for k in present if seen[k] > 0}
+    problems = []
+    if "__Secure-3PSID" not in seen and "SID" not in seen:
+        problems.append("no login cookie (SID / __Secure-3PSID): this is a signed-out export")
+    problems += [f"{k} already expired" for k, d in days.items() if d <= 0]
+    return {"ok": not problems, "present": present, "missing": missing, "expires_in_days": days, "problems": problems}
+
+
 LOCAL = (".mp4", ".mov", ".mkv", ".webm", ".ts", ".m4v", ".flv")
 
 

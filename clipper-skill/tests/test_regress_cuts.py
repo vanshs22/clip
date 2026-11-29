@@ -1302,3 +1302,21 @@ def test_build_digest_uses_user_downloaded_windows_on_their_original_clock(tmp_p
     assert [(s["o_start"], s["o_end"]) for s in secs] == [(300.0, 306.0), (900.0, 905.0)]
     kept = json.loads(Path(dg["captions_words"]).read_text())
     assert [w["w"] for w in kept] == ["hello", "again"] and kept[0]["s"] == 1.0 and 6.9 < kept[1]["s"] < 7.2   # 'gone' (500 s) is outside every window
+
+
+def test_cookie_health_reads_names_and_expiry_without_values(tmp_path):
+    import time
+    from clipper import ingest
+    now = time.time()
+    f = tmp_path / "c.txt"
+    f.write_text("# Netscape HTTP Cookie File\n"
+                 f".youtube.com\tTRUE\t/\tTRUE\t{int(now + 86400 * 30)}\t__Secure-3PSID\tSECRETVALUE\n"
+                 f".youtube.com\tTRUE\t/\tFALSE\t{int(now - 100)}\tSID\tOTHERSECRET\n"
+                 f".youtube.com\tTRUE\t/\tTRUE\t0\tYSC\tx\n")
+    h = ingest.cookie_health(f, now)
+    assert "__Secure-3PSID" in h["present"] and "SAPISID" in h["missing"] and 29 < h["expires_in_days"]["__Secure-3PSID"] < 31
+    assert any("SID already expired" in p for p in h["problems"]) and not h["ok"]
+    assert "SECRETVALUE" not in str(h) and "OTHERSECRET" not in str(h)
+    g = tmp_path / "out.txt"
+    g.write_text("# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tYSC\tx\n")
+    assert any("signed-out" in p for p in ingest.cookie_health(g, now)["problems"])
