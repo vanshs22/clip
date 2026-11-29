@@ -180,7 +180,7 @@ def _music_from(m):
     if not isinstance(m, dict):
         return None
     f = Path(m["file"]) if Path(m["file"]).is_absolute() else MU.home() / m["file"]
-    return {"file": str(f), "db": -20.0, **{k: m.get(k) for k in ("title", "license", "source", "attribution", "placeholder")}}
+    return {"file": str(f), "db": -20.0, "start": float(m.get("start") or 0.0), **{k: m.get(k) for k in ("title", "license", "source", "attribution", "placeholder")}}
 
 
 def _by_sentence(c, words, ops):

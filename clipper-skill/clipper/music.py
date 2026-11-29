@@ -27,6 +27,28 @@ def catalog(d=None):
     return [e for e in (jload(d / "catalog.json", []) or []) if (d / e["file"]).is_file()]
 
 
+def analyse(path, seconds=40):
+    """BPM and the first real beat of a track (numpy only): the onset envelope of the first `seconds`, the first onset above half the strongest one (skips a silent or fading-in
+    intro) and the tempo from the envelope's autocorrelation (60-200 BPM). -> {"bpm": float | None, "first_beat": seconds}. A bed that starts on a beat instead of at the file's
+    0:00 sounds cut on purpose. Tempo is a good guess, not a measurement of the musician's intent: halve/double errors are possible."""
+    from . import edges
+    import numpy as np
+    x = edges.pcm(path, 0, seconds, 16000)
+    if x is None or len(x) < 16000:
+        return {"bpm": None, "first_beat": 0.0}
+    hop = 320   # 20 ms
+    n = len(x) // hop
+    rms = np.sqrt((np.asarray(x[:n * hop], dtype="float64").reshape(n, hop) ** 2).mean(1)) + 1e-9
+    env = np.maximum(0.0, np.diff(20 * np.log10(rms)))                      # positive level jumps = onsets
+    if not env.any():
+        return {"bpm": None, "first_beat": 0.0}
+    first = int(np.argmax(env > 0.5 * env.max()))
+    ac = np.correlate(env - env.mean(), env - env.mean(), "full")[len(env) - 1:]
+    lo, hi = int(0.3 / 0.02), int(1.0 / 0.02)                               # 60-200 BPM
+    bpm = round(60.0 / ((lo + int(np.argmax(ac[lo:hi]))) * 0.02), 1) if hi < len(ac) else None
+    return {"bpm": bpm, "first_beat": round(first * 0.02, 2)}
+
+
 def add(path, mood, bpm=None, license="", source="", attribution="", title=None, d=None):
     """Copy a track into the library and record where it came from. `license` and `source` are required: an untracked track cannot be used safely."""
     d = Path(d or home())
@@ -38,7 +60,8 @@ def add(path, mood, bpm=None, license="", source="", attribution="", title=None,
     name = re.sub(r"[^\w.-]+", "_", p.name)
     if (d / name).resolve() != p.resolve():
         shutil.copy(p, d / name)
-    entry = {"file": name, "title": title or p.stem, "mood": list(mood), "bpm": bpm, "license": license, "source": source, "attribution": attribution, "duration": round(probe(str(d / name))["duration"], 1)}
+    an = analyse(str(d / name)) if not bpm else {"bpm": bpm, "first_beat": analyse(str(d / name))["first_beat"]}
+    entry = {"start": an["first_beat"], "file": name, "title": title or p.stem, "mood": list(mood), "bpm": an["bpm"], "license": license, "source": source, "attribution": attribution, "duration": round(probe(str(d / name))["duration"], 1)}
     cat = [e for e in (jload(d / "catalog.json", []) or []) if e["file"] != name] + [entry]
     jsave(d / "catalog.json", cat)
     return entry

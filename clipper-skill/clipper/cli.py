@@ -225,6 +225,10 @@ def cmd_layout(a):
             print(f"auto webcam box {det['box']} (seen in {det['hits']}/{det['frames']} frames): check the preview before approving")
             adv = webcam.advice(det["box"], src["info"]["width"])
             print(("WARNING: " if adv["split_upscale"] > 1.8 and a.propose in webcam.BIG_STRIP else "note: ") + adv["advice"])
+        elif boxes.get("cam") and a.propose in webcam_BIG():   # an explicit --cam box gets the same sharpness advice (and the --cam-sr option)
+            from . import webcam
+            adv = webcam.advice(boxes["cam"], src["info"]["width"])
+            print(("WARNING: " if adv["split_upscale"] > 1.8 else "note: ") + adv["advice"] + (" Or keep this layout and try `edit --cam-sr on` (slow on CPU)." if adv["split_upscale"] > 1.8 else ""))
         pr = {"layout": a.propose, "regions": boxes or None, "pct": a.layout_pct, "swap": bool(a.swap) or None, "filler": str(Path(a.filler).resolve()) if a.filler else None, "reason": a.reason}
         if a.propose in LAY.LAYOUTS:
             miss = LAY.missing(a.propose, boxes, pr["filler"])
@@ -586,6 +590,11 @@ def cmd_cookies(a):
         r = run([*yd, "--skip-download", "--print", "%(id)s|%(age_limit)s|%(title).40s", *IG.YT, *IG._cookies(a.file), "--", a.probe], timeout=120) if yd else None
         print("probe:", (r.stdout.strip() or (r.stderr.strip().splitlines() or ["no output"])[-1][:160]) if r else "yt-dlp missing")
         print("A metadata probe passing does NOT prove the media downloads: a datacenter IP can still get HTTP 403 on video data (see `clipper fetch-plan` and the PO-token note in SKILL.md).")
+
+
+def webcam_BIG():
+    from . import webcam
+    return webcam.BIG_STRIP
 
 
 def IG_ytdlp():

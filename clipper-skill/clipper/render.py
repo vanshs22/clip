@@ -490,7 +490,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
         extra += ["-loop", "1", "-i", x["file"]]
     mus = clip.get("music") if clip.get("music") and os.path.exists(clip["music"]["file"]) else None
     if mus:
-        extra += ["-stream_loop", "-1", "-i", mus["file"]]
+        extra += ["-stream_loop", "-1"] + (["-ss", f"{mus.get('start'):.2f}"] if mus.get("start") else []) + ["-i", mus["file"]]   # the bed enters on its first beat, not at the file's 0:00
     cap = fps_cap(draft, opts)
     capped = bool(cap and vinfo["fps"] > cap + 1)
     vinfo_in = vinfo

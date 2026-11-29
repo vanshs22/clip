@@ -1433,3 +1433,20 @@ def test_tightening_moves_stage_directions_with_the_picture():
     t = R._tightened(str(v), clip, d, ws, [])
     if t:   # a 3 s pause was removed before the cue, so it moves earlier on the new clock
         assert t[1]["cues"] and t[1]["cues"][0]["s"] < 12.0 - 0.5 - 1.0
+
+
+def test_music_analyse_finds_tempo_and_skips_a_silent_intro(tmp_path):
+    from clipper import music
+    import subprocess
+    from clipper.util import ffmpeg
+    sr = 16000
+    x = np.zeros(sr * 20, dtype="float32")
+    for k in range(int((20 - 0.7) / 0.5)):          # clicks every 0.5 s = 120 BPM, first at 0.7 s
+        a = int((0.7 + 0.5 * k) * sr)
+        x[a:a + 800] = (0.8 * np.sin(2 * np.pi * 1000 * np.arange(800) / sr) * np.hanning(800)).astype("float32")
+    raw = tmp_path / "c.f32"
+    raw.write_bytes(x.tobytes())
+    wav = tmp_path / "c.wav"
+    subprocess.run([ffmpeg(), "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", str(raw), str(wav)], check=True)
+    r = music.analyse(str(wav))
+    assert abs(r["first_beat"] - 0.7) <= 0.06 and r["bpm"] and abs(r["bpm"] - 120) <= 6, r
