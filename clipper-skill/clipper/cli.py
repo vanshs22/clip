@@ -431,7 +431,7 @@ def cmd_verify(a):
     lang = (jload(j.p("source.json")) or {}).get("captions_lang") or None
     out = {"clip": a.clip, "captions": V.verify_caption_timing(f, cw, a.model, lang, j.p("cache", "verify")) if cw else {"assessable": False, "why": "no caption words (captions off)"}}
     cr = out["captions"]
-    if cr.get("assessable") and cr["matched"] >= 20 and abs(cr["median"]) >= 0.15 and cr["late_share"] <= 0.3:  # a CONSTANT offset: correctable; scattered offsets are not
+    if cr.get("assessable") and (cr["matched"] >= 20 or (cr["matched"] >= 8 and cr["late_share"] <= 0.15)) and abs(cr["median"]) >= 0.15 and cr["late_share"] <= 0.3:  # short clips cannot match 20 words: a tight (late_share <= 0.15) 8+ is enough  # a CONSTANT offset: correctable; scattered offsets are not
         cr["suggest_cap_shift"] = round((c.get("cap_shift") or 0.0) + cr["median"], 3)
         if a.apply:
             J.edit_clip(j, a.clip, {"cap_shift": cr["suggest_cap_shift"]})

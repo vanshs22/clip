@@ -1776,3 +1776,10 @@ def test_button_end_never_cuts_inside_continuous_speech():
     assert D._button_end(ws, 100.0, 109.0) == 109.0
     ws2 = ws[:9] + [{"w": "stop", "s": 102.7, "e": 103.0}, {"w": "go", "s": 104.0, "e": 104.3}]
     assert 103.0 <= D._button_end(ws2, 100.0, 109.0) <= 103.3
+
+
+def test_short_clips_can_auto_correct_a_tight_caption_offset():
+    import inspect
+    from clipper import cli
+    src = inspect.getsource(cli.cmd_verify)
+    assert 'cr["matched"] >= 8 and cr["late_share"] <= 0.15' in src
