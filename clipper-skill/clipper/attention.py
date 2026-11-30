@@ -146,6 +146,24 @@ def cause_findings(bursts, mps, cues_rel=(), luma=None, dark_floor=70.0):
     return out
 
 
+def story_findings(c):
+    """Story-arc check on a plan clip (source seconds): a clip must be a STORY, not a slice. -> [(severity, code, t, problem, fix)].
+    no_story: the judge stated no hook / payoff / wow a viewer could retell; dead_tail_after_payoff: the clip keeps running long after the reveal (the viewer has already left);
+    payoff_front_loaded: the reveal lands in the first fifth with no cold open, so there is nothing to wait for."""
+    if c.get("kind") == "event":
+        return []
+    st, s, e = c.get("story"), c["final_start"], c["final_end"]
+    if not st:
+        return [("major", "no_story", 0.0, "no stated hook / payoff / wow: a viewer could not retell this to a friend",
+                 "judge writes `story` {hook, payoff_t, payoff, wow} (SKILL.md 5c3); if the wow can only be 'reaction' or 'no way', drop the clip and pick a moment with a reveal")]
+    out, pt = [], float(st["payoff_t"])
+    if e - pt > 4.5:
+        out.append(("major", "dead_tail_after_payoff", pt - s, f"{e - pt:.1f} s of clip after the payoff: the viewer leaves when the story is over", "end 2.6 s after the payoff (design does this; or edit --end-shift)"))
+    if (pt - s) < 0.2 * (e - s) and not c.get("cold_open"):
+        out.append(("minor", "payoff_front_loaded", pt - s, "the reveal lands in the first fifth of the clip: nothing to wait for", "start earlier (the setup) or cut the build-up out"))
+    return out
+
+
 def strip(path, dur, out_png, labels=None):
     """Contact strip: 0-3 s every 0.25 s, then every second. Each frame has its time and the clip's events printed under it. -> out_png or None."""
     from .util import ffmpeg

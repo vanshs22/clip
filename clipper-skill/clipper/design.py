@@ -177,6 +177,32 @@ def cause_edits(clip, words):
     return {"ops": ops, "cue": cue, "why": why}
 
 
+BUTTON_S = 2.6   # seconds the clip keeps running after the payoff lands: the reaction/button, then out. Longer = the viewer feels the story is over and leaves.
+
+
+def story_edits(clip, words):
+    """Editor rule: a clip is a STORY, not a slice. clip['story'] = {"hook", "payoff", "wow", "payoff_t" (source seconds)}. -> {"ops": {...edit ops...}, "cue": {...} | None, "why": [..]}.
+    - the headline IS the hook question/promise (what makes a stranger stay), not a description of the scene;
+    - the payoff gets a stage-direction label and a punch-in (cue flagged `cause`, which the window layout turns into a zoom) so the one wow is impossible to miss;
+    - the clip ends BUTTON_S after the payoff: everything after that is the viewer leaving (end_shift)."""
+    st = clip.get("story")
+    if not st:
+        return {"ops": {}, "cue": None, "why": []}
+    s, e, pt = clip["final_start"], clip["final_end"], float(st["payoff_t"])
+    if not (s + 1.0 <= pt <= e):
+        return {"ops": {}, "cue": None, "why": [f"story payoff at {pt:.1f}s is outside the clip: ignored"]}
+    ops, why = {}, []
+    if st.get("hook"):
+        ops["hook"] = st["hook"]
+        why.append(f"headline is the hook: '{st['hook']}'")
+    if e - pt > BUTTON_S + 0.6:
+        ops["end_shift"] = round(-(e - pt - BUTTON_S), 2)
+        why.append(f"ends {BUTTON_S:.1f}s after the payoff ({-ops['end_shift']:.1f}s of tail cut)")
+    cue = {"s": round(pt - 0.1, 2), "e": round(pt + 1.9, 2), "text": f"*{st['wow'].upper()[:20].strip()}*", "cause": True}
+    why.append(f"payoff '{st['payoff']}' labelled and punched in at {pt - s:.1f}s")
+    return {"ops": ops, "cue": cue, "why": why}
+
+
 def propose(clip, words, profile="", cuts=(), cat=None, music_ok=True, trend=(), music_title=None, signals=None):
     """-> the design dict (zooms, sfx, tighten, music, why). `words`: the full transcript; `cuts`: source scene cuts (not used for placement here, the renderer drops zooms near a cut)."""
     s, e = clip["final_start"], clip["final_end"]
@@ -224,9 +250,12 @@ def propose(clip, words, profile="", cuts=(), cat=None, music_ok=True, trend=(),
     if cues:
         why.append("stage directions: " + ", ".join(f"{c['text']} at {c['s'] - s:.1f}s" for c in cues))
     ce = cause_edits(clip, words)
-    why += ce["why"]
-    if ce["cue"] and all(abs(ce["cue"]["s"] - c["s"]) >= CUE_MIN_GAP for c in cues):
-        cues = sorted(cues + [ce["cue"]], key=lambda c: c["s"])[:CUE_MAX]
+    se = story_edits(clip, words)
+    why += ce["why"] + se["why"]
+    ce["ops"] = {**ce["ops"], **se["ops"]}   # the story's hook and button win over the cause's headline
+    for cue_ in (ce["cue"], se["cue"]):
+        if cue_ and all(abs(cue_["s"] - c["s"]) >= CUE_MIN_GAP for c in cues):
+            cues = sorted(cues + [cue_], key=lambda c: c["s"])[:CUE_MAX]
     return {"cause_ops": ce["ops"], "zooms": zooms, "sfx": True, "tighten": tighten, "cues": cues, "music": m, "why": why, "music_options": [{"title": e["title"], "mood": e["mood"], "license": e["license"], "placeholder": bool(e.get("placeholder"))} for e in opts]}
 
 

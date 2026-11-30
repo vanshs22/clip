@@ -679,7 +679,7 @@ def cmd_design(a):
         J.edit_clip(j, c["id"], ops)
         if co.get("start_shift"):  # the clip's bounds move first: the skip is clip-relative to the NEW start
             J.edit_clip(j, c["id"], {"start_shift": co["start_shift"]})
-        for k in ("skip", "hook"):  # each on its own: a skip that cannot be applied (too short once snapped between words) must not stop the headline or the rest of design
+        for k in ("skip", "hook", "end_shift"):  # each on its own: a skip that cannot be applied (too short once snapped between words) must not stop the headline or the rest of design
             if co.get(k):
                 try:
                     J.edit_clip(j, c["id"], {k: co[k]})

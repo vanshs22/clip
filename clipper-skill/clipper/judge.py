@@ -14,6 +14,7 @@ from . import boundaries as B, reliability
 from .score import dedupe
 from .util import jload, jsave, percentile_rank
 
+GENERIC_WOW = {"reaction", "no way", "funny", "crazy", "wow", "omg", "hype", "insane", "intense", "exciting", "epic", "big reaction", "streamer reacts", "he reacts", "great moment", "cool moment"}
 FIELDS = ("hook", "payoff", "emotion", "value", "shareability")
 WEIGHTS = {"hook": .25, "payoff": .20, "emotion": .20, "shareability": .20, "value": .15}
 JUDGE_FIX_MAX_GROW_S = 20.0   # seconds a judge's start_ok/end_ok=false fix may add to a clip
@@ -34,6 +35,7 @@ RUBRIC = {
     "title": "<=100 chars, plain description of the moment (used for the file name and metadata).",
     "hook_alt": "<=60 chars, optional: a DIFFERENT first-3-seconds headline for an A/B variant (`clipper variants JOB N --headline ...`).",
     "hook_text": "<=60 chars, a punchy on-screen headline for the first 3 seconds, in the clip's own language. Optional.",
+    "story": "{\"hook\": <=60 chars, the QUESTION or PROMISE that makes a stranger stay (e.g. \"Did you catch GTA 6's secret Fast & Furious ending?\"), \"payoff_t\": seconds from this candidate's start where the answer/reveal LANDS, \"payoff\": <=40 chars what the reveal is, \"wow\": <=40 chars the ONE specific thing a viewer would remember and tell a friend}. REQUIRED for every clip you rank. If `wow` cannot be anything but \"reaction\", \"no way\", \"funny\", \"crazy\", the clip has no story: score hook and payoff at most 4. A loud streamer saying \"no way\" over nothing is not a story.",
     "cause": "{\"what\": <=40 chars, the EVENT the viewer must SEE for any exclamation to make sense (e.g. \"helicopter blows up the car\"), \"t\": seconds from this candidate's start where it becomes visible}. It is what the FIRST exclamation reacts to (the shot the first \"no way\" sits over), not the biggest event in the clip. Optional for talk; REQUIRED for reaction clips (hook_type reaction/action): a reaction without a visible cause scores low and is rejected by the cause_visible critic. hook_text must NAME this event, not only the emotion.",
     "reason": "<=200 chars: why this ranks where it does, citing evidence (words, chat, audio).",
     "flags": "any of: " + ", ".join(FLAGS),
@@ -160,6 +162,15 @@ def validate(sub, pk):
         for f, n in (("title", 100), ("hook_text", 60), ("hook_alt", 60), ("reason", 200)):
             if r.get(f) is not None:
                 it[f] = re.sub(r"[\x00-\x1f]", " ", str(r[f]))[:n].strip()
+        sty = r.get("story")
+        if isinstance(sty, dict) and all(isinstance(sty.get(k), str) and sty.get(k).strip() for k in ("hook", "payoff", "wow")) and isinstance(sty.get("payoff_t"), (int, float)) and not isinstance(sty.get("payoff_t"), bool) and sty["payoff_t"] >= 0:
+            wow = re.sub(r"[\x00-\x1f]", " ", sty["wow"])[:40].strip()
+            if re.sub(r"[^a-z ]", "", wow.lower()).strip() in GENERIC_WOW or len(wow) < 6:
+                errs.append(f"{tag} ({ck}): story.wow '{wow}' is generic: name the specific thing a viewer would retell; story ignored")
+            else:
+                it["story"] = {"hook": re.sub(r"[\x00-\x1f]", " ", sty["hook"])[:60].strip(), "payoff": re.sub(r"[\x00-\x1f]", " ", sty["payoff"])[:40].strip(), "wow": wow, "payoff_t": round(float(sty["payoff_t"]), 2)}
+        elif sty is not None:
+            errs.append(f"{tag} ({ck}): story must be {{hook, payoff_t, payoff, wow}}; ignored")
         cz = r.get("cause")
         if isinstance(cz, dict) and isinstance(cz.get("what"), str) and isinstance(cz.get("t"), (int, float)) and not isinstance(cz.get("t"), bool) and cz["t"] >= 0:
             it["cause"] = {"what": re.sub(r"[\x00-\x1f]", " ", cz["what"])[:40].strip(), "t": round(float(cz["t"]), 2)}
@@ -221,6 +232,8 @@ def select(words, cands, n, judgments, reaction=None):
             c["judge"] = {k: v for k, v in j.items() if k != "span"}
             c["standalone"], c["title"] = j.get("standalone", True), j.get("title", c.get("title"))
             c["hook_text"], c["reason"], c["flags"] = j.get("hook_text"), j.get("reason"), list(j.get("flags", []))
+            if j.get("story"):  # payoff_t is relative to the candidate start; the clip carries SOURCE seconds
+                c["story"] = {**j["story"], "payoff_t": round(c["final_start"] + j["story"]["payoff_t"], 2)}
             if j.get("cause"):  # source seconds = candidate start + the judge's t (candidate start == final_start before any edit)
                 c["cause"] = {"what": j["cause"]["what"], "t": round(c["final_start"] + j["cause"]["t"], 2)}
             if j.get("span") and c.get("kind") != "event":

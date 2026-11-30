@@ -393,7 +393,7 @@ def test_weights_override_changes_only_known_profiles_and_signals(tmp_path):
 # ------------------------------------------------------------ review workflow: virality, approvals, design, music
 def test_virality_ranks_judged_strong_clips_and_blocks_weak_or_unjudged():
     from clipper import virality as V
-    strong = {"id": 1, "final_start": 0, "final_end": 30, "judge": {"hook": 9, "payoff": 9, "emotion": 8, "value": 7, "shareability": 8, "end_ok": True}, "evidence": 6, "boundary_quality": 1.0, "signals": {"chat": .9}}
+    strong = {"id": 1, "final_start": 0, "final_end": 30, "judge": {"hook": 9, "payoff": 9, "emotion": 8, "value": 7, "shareability": 8, "end_ok": True}, "story": {"hook": "h", "payoff": "p", "wow": "a specific retellable wow", "payoff_t": 20.0}, "evidence": 6, "boundary_quality": 1.0, "signals": {"chat": .9}}
     weak_hook = {**strong, "id": 2, "judge": {**strong["judge"], "hook": 3}}
     unjudged = {"id": 3, "final_start": 0, "final_end": 30, "score": 0.95, "evidence": 8, "boundary_quality": 1.0}
     cut_off = {**strong, "id": 4, "issues": ["ends_mid_sentence"]}
@@ -1718,3 +1718,43 @@ def test_verify_defaults_to_a_stronger_model_than_the_one_that_timed_the_caption
     import subprocess, sys
     out = subprocess.run([sys.executable, "-m", "clipper", "verify", "--help"], capture_output=True, text=True, cwd=str(__import__("pathlib").Path(__file__).resolve().parent.parent)).stdout
     assert "large-v3" in out
+
+
+def test_judge_story_field_is_validated_and_generic_wow_is_rejected():
+    from clipper import judge
+    pk = {"candidates": [{"key": "k1", "window": [0, 50]}]}
+    base = {"key": "k1", "hook": 7, "payoff": 7, "emotion": 7, "value": 7, "shareability": 7}
+    good = {"hook": "Did you catch GTA 6's Fast & Furious ending?", "payoff_t": 18.5, "payoff": "beach scene mirrors Brian's goodbye", "wow": "GTA 6 copies the Fast & Furious ending"}
+    items, errs = judge.validate({"results": [{**base, "story": good}]}, pk)
+    assert items[0]["story"]["payoff_t"] == 18.5 and not errs
+    items, errs = judge.validate({"results": [{**base, "story": {**good, "wow": "no way"}}]}, pk)
+    assert "story" not in items[0] and any("generic" in e for e in errs)
+
+
+def test_story_edits_hook_headline_payoff_label_and_button():
+    from clipper import design as D
+    clip = {"final_start": 100.0, "final_end": 140.0, "story": {"hook": "Did you catch GTA 6's secret ending?", "payoff": "beach scene", "wow": "copies Fast & Furious", "payoff_t": 120.0}}
+    r = D.story_edits(clip, [])
+    assert r["ops"]["hook"].startswith("Did you catch") and r["ops"]["end_shift"] < -10      # 20 s of tail after the payoff is cut down to the button
+    assert r["cue"]["cause"] is True and r["cue"]["text"].startswith("*COPIES")
+    assert D.story_edits({"final_start": 0.0, "final_end": 20.0}, [])["ops"] == {}
+    assert D.story_edits({**clip, "story": {**clip["story"], "payoff_t": 500.0}}, [])["ops"] == {}   # payoff outside the clip: ignored
+
+
+def test_virality_penalises_a_judged_clip_with_no_story():
+    from clipper import virality as V
+    base = {"judge": {"hook": 8, "payoff": 8, "emotion": 8, "value": 8, "shareability": 8, "end_ok": True, "standalone": True}, "evidence": 4.0, "boundary_quality": 1.0}
+    with_story = V.score({**base, "story": {"hook": "h", "payoff": "p", "wow": "specific wow here", "payoff_t": 5.0}})["virality"]
+    assert V.score(base)["virality"] < with_story and any("no story" in w for w in V.score(base)["why"])
+
+
+def test_story_findings_flag_no_story_dead_tail_and_front_loaded_payoff():
+    from clipper import attention as A
+    base = {"final_start": 100.0, "final_end": 130.0}
+    assert [f[1] for f in A.story_findings(base)] == ["no_story"]
+    st = {"hook": "h", "payoff": "p", "wow": "a specific wow", "payoff_t": 118.0}
+    assert A.story_findings({**base, "story": st}) == [] or [f[1] for f in A.story_findings({**base, "story": st})] == ["dead_tail_after_payoff"]
+    assert [f[1] for f in A.story_findings({**base, "story": {**st, "payoff_t": 120.0}})] == ["dead_tail_after_payoff"]
+    assert [f[1] for f in A.story_findings({**base, "story": {**st, "payoff_t": 103.0}})] == ["dead_tail_after_payoff", "payoff_front_loaded"]
+    assert A.story_findings({**base, "story": {**st, "payoff_t": 127.0}}) == []
+    assert A.story_findings({"final_start": 0.0, "final_end": 9.0, "kind": "event"}) == []

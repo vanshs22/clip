@@ -361,6 +361,7 @@ def attention(x, R_):
         res = AT.review(f, dur, cwords, c["final_start"], c.get("zooms") or [], sfx, c.get("cues") or [], (dur if c.get("headline_full") else 3.0) if hook else 0.0,
                         x.j.p("review", "attention", f"clip_{c['id']:02d}.png"))
         c["attention"] = res["stats"]
+        res["findings"] = list(res["findings"]) + AT.story_findings(c)
         from . import design as D
         lr = D.lull_range(c, x.words)
         if lr:
