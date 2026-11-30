@@ -16,6 +16,7 @@ from .util import jload, jsave, percentile_rank
 
 FIELDS = ("hook", "payoff", "emotion", "value", "shareability")
 WEIGHTS = {"hook": .25, "payoff": .20, "emotion": .20, "shareability": .20, "value": .15}
+JUDGE_FIX_MAX_GROW_S = 20.0   # seconds a judge's start_ok/end_ok=false fix may add to a clip
 JUDGE_W = 0.65             # share of the final score that comes from the judge (rest: local signal fusion)
 HOOK_TYPES = ("question", "bold_claim", "statistic", "story", "contrast", "cliffhanger", "reaction", "action", "none")
 FLAGS = ("profanity", "sensitive", "copyright_music", "needs_context", "misleading_cut", "low_energy", "spoiler")
@@ -210,7 +211,9 @@ def select(words, cands, n, judgments, reaction=None):
                 f = c.get("final_words")
                 if f and c.get("kind") != "event" and not j.get("span"):
                     sh = B.shift_sentences(words, f, end=1 if j.get("end_ok") is False else 0, start=-1 if j.get("start_ok") is False else 0, sents=sents)
-                    if sh["final_end"] - sh["final_start"] <= B.HARD_MAX_S:
+                    old_len, new_len = c["final_end"] - c["final_start"], sh["final_end"] - sh["final_start"]
+                    # one sentence is a small fix: in unpunctuated stream speech a "sentence" can run for minutes (real run: 20 s clip became 145 s), so growth is capped
+                    if new_len <= B.HARD_MAX_S and new_len <= min(B.MAX_S, old_len + JUDGE_FIX_MAX_GROW_S):
                         c.update({k: sh[k] for k in ("final_start", "final_end", "final_words", "text")})
                         c["issues"] = B.validate(words, c, sents=sents)
                         c["boundary_quality"] = B.quality(c["issues"])

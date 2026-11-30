@@ -1520,3 +1520,11 @@ def test_potoken_start_reuses_a_running_provider_and_reports_missing_node(monkey
     monkeypatch.setattr(shutil, "which", lambda n: None)
     ok, msg = potoken.start(4416)
     assert not ok and "node" in msg
+
+
+def test_judge_end_fix_cannot_balloon_a_clip_through_a_runaway_sentence():
+    """Real finding: end_ok=false added 'one sentence' that was 125 s long (no punctuation in stream speech): a 20 s clip became 145 s."""
+    from clipper import judge
+    assert judge.JUDGE_FIX_MAX_GROW_S <= 30
+    src = open(judge.__file__).read()
+    assert "old_len + JUDGE_FIX_MAX_GROW_S" in src
