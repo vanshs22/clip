@@ -141,6 +141,39 @@ def auto_cues(clip, words, signals=None):
     return out[:CUE_MAX]
 
 
+def cause_edits(clip, words):
+    """Editor rule: CAUSE BEFORE REACTION. clip['cause'] = {"what", "t"} (the judge's event and the source second it becomes visible). -> {"ops": {...edit ops...}, "cue": {...} | None, "why": [..]}.
+    - trim a SILENT lead-in so the clip opens within 1 s of the cause (never cut speech);
+    - cut the silence between the cause and the first spoken reaction when it is longer than 1.2 s (keep 0.5 s of the event, 0.4 s before the word);
+    - name the event in the headline unless the judge's headline already does, and mark it with a stage-direction pill at the cause second."""
+    cz = clip.get("cause")
+    if not cz:
+        return {"ops": {}, "cue": None, "why": []}
+    s, e, t = clip["final_start"], clip["final_end"], float(cz["t"])
+    ops, why = {}, []
+    if not (s <= t <= e - 2.0):
+        return {"ops": {}, "cue": None, "why": [f"cause at {t:.1f}s is outside the clip: ignored"]}
+    spoken = [w for w in words if s - 0.01 <= w["s"] < e - 0.05]
+    lead = [w for w in spoken if w["s"] < t - 1.0]
+    if t - s > 1.5 and len(lead) <= 2:  # a stray fragment of the previous scene (<= 2 words) does not block opening on the cause
+        ops["start_shift"] = round(t - 1.0 - s, 2)
+        why.append(f"opens on the cause: {ops['start_shift']:.1f}s of silent lead-in trimmed")
+        s += ops["start_shift"]
+    first = next((w for w in spoken if w["s"] >= t), None)
+    if first and first["s"] - t > 1.2:
+        a, b = round(t + 0.5 - s, 2), round(first["s"] - 0.4 - s, 2)
+        if b - a >= 0.6:
+            ops["skip"] = f"{a}-{b}"
+            why.append(f"silence between the cause and the first reaction cut ({b - a:.1f}s)")
+    what = cz["what"].strip()
+    ht = (clip.get("hook_text") or "").lower()
+    if what and not any(len(x) > 3 and x in ht for x in what.lower().split()):
+        ops["hook"] = what.upper()[:40]
+        why.append(f"headline now names the cause: '{ops['hook']}'")
+    cue = {"s": round(t, 2), "e": round(t + 1.8, 2), "text": f"*{what.upper()[:20].strip()}*", "cause": True} if what else None
+    return {"ops": ops, "cue": cue, "why": why}
+
+
 def propose(clip, words, profile="", cuts=(), cat=None, music_ok=True, trend=(), music_title=None, signals=None):
     """-> the design dict (zooms, sfx, tighten, music, why). `words`: the full transcript; `cuts`: source scene cuts (not used for placement here, the renderer drops zooms near a cut)."""
     s, e = clip["final_start"], clip["final_end"]
@@ -187,7 +220,11 @@ def propose(clip, words, profile="", cuts=(), cat=None, music_ok=True, trend=(),
     cues = auto_cues(clip, words, signals)
     if cues:
         why.append("stage directions: " + ", ".join(f"{c['text']} at {c['s'] - s:.1f}s" for c in cues))
-    return {"zooms": zooms, "sfx": True, "tighten": tighten, "cues": cues, "music": m, "why": why, "music_options": [{"title": e["title"], "mood": e["mood"], "license": e["license"], "placeholder": bool(e.get("placeholder"))} for e in opts]}
+    ce = cause_edits(clip, words)
+    why += ce["why"]
+    if ce["cue"] and all(abs(ce["cue"]["s"] - c["s"]) >= CUE_MIN_GAP for c in cues):
+        cues = sorted(cues + [ce["cue"]], key=lambda c: c["s"])[:CUE_MAX]
+    return {"cause_ops": ce["ops"], "zooms": zooms, "sfx": True, "tighten": tighten, "cues": cues, "music": m, "why": why, "music_options": [{"title": e["title"], "mood": e["mood"], "license": e["license"], "placeholder": bool(e.get("placeholder"))} for e in opts]}
 
 
 def validate(d, dur):
@@ -209,7 +246,7 @@ def validate(d, dur):
         if not (isinstance(c, dict) and isinstance(c.get("s"), (int, float)) and isinstance(c.get("text"), str) and 0 < len(c["text"]) <= 24):
             errs.append(f"cues[{k}]: needs numeric s (source seconds) and a text of 1-24 characters")
             continue
-        cues.append({"s": float(c["s"]), "e": float(c.get("e", c["s"] + 1.4)), "text": c["text"]})
+        cues.append({"s": float(c["s"]), "e": float(c.get("e", c["s"] + 1.4)), "text": c["text"], **({"cause": True} if c.get("cause") is True else {})})  # the cause flag drives the punch-in
     if len(cues) > CUE_MAX + 2:
         errs.append(f"too many stage directions ({len(cues)})")
     return ({"zooms": sorted(zs, key=lambda z: z["t"]), "cues": cues, **{k: d[k] for k in ("sfx", "tighten") if isinstance(d.get(k), bool)}}, errs)

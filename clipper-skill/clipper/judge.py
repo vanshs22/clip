@@ -34,6 +34,7 @@ RUBRIC = {
     "title": "<=100 chars, plain description of the moment (used for the file name and metadata).",
     "hook_alt": "<=60 chars, optional: a DIFFERENT first-3-seconds headline for an A/B variant (`clipper variants JOB N --headline ...`).",
     "hook_text": "<=60 chars, a punchy on-screen headline for the first 3 seconds, in the clip's own language. Optional.",
+    "cause": "{\"what\": <=40 chars, the EVENT the viewer must SEE for any exclamation to make sense (e.g. \"helicopter blows up the car\"), \"t\": seconds from this candidate's start where it becomes visible}. Optional for talk; REQUIRED for reaction clips (hook_type reaction/action): a reaction without a visible cause scores low and is rejected by the cause_visible critic. hook_text must NAME this event, not only the emotion.",
     "reason": "<=200 chars: why this ranks where it does, citing evidence (words, chat, audio).",
     "flags": "any of: " + ", ".join(FLAGS),
     "start_word / end_word": "optional word indices from THIS candidate's window if the clip should start later/end earlier/later; boundaries are re-snapped to complete sentences.",
@@ -159,6 +160,11 @@ def validate(sub, pk):
         for f, n in (("title", 100), ("hook_text", 60), ("hook_alt", 60), ("reason", 200)):
             if r.get(f) is not None:
                 it[f] = re.sub(r"[\x00-\x1f]", " ", str(r[f]))[:n].strip()
+        cz = r.get("cause")
+        if isinstance(cz, dict) and isinstance(cz.get("what"), str) and isinstance(cz.get("t"), (int, float)) and not isinstance(cz.get("t"), bool) and cz["t"] >= 0:
+            it["cause"] = {"what": re.sub(r"[\x00-\x1f]", " ", cz["what"])[:40].strip(), "t": round(float(cz["t"]), 2)}
+        elif cz is not None:
+            errs.append(f"{tag} ({ck}): cause must be {{\"what\": text, \"t\": seconds >= 0}}; ignored")
         if isinstance(r.get("flags"), list):
             it["flags"] = [x for x in r["flags"] if x in FLAGS]
         s, e = r.get("start_word"), r.get("end_word")
@@ -215,6 +221,8 @@ def select(words, cands, n, judgments, reaction=None):
             c["judge"] = {k: v for k, v in j.items() if k != "span"}
             c["standalone"], c["title"] = j.get("standalone", True), j.get("title", c.get("title"))
             c["hook_text"], c["reason"], c["flags"] = j.get("hook_text"), j.get("reason"), list(j.get("flags", []))
+            if j.get("cause"):  # source seconds = candidate start + the judge's t (candidate start == final_start before any edit)
+                c["cause"] = {"what": j["cause"]["what"], "t": round(c["final_start"] + j["cause"]["t"], 2)}
             if j.get("span") and c.get("kind") != "event":
                 new = B.refine_checked(words, *j["span"], sents, reaction=reaction)
                 if new.get("boundary_quality", 0) >= c.get("boundary_quality", 0):

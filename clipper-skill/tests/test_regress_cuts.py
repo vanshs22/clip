@@ -1592,3 +1592,83 @@ def test_cold_open_range_never_ends_after_the_clip():
     clip = {"final_start": 0.0, "final_end": 20.0, "peak": 15.0}
     r = D.cold_open_range(clip, words)
     assert r is None or r["b"] <= clip["final_end"]
+
+
+def test_judge_validate_keeps_a_well_formed_cause_and_rejects_a_broken_one():
+    from clipper import judge
+    pk = {"candidates": [{"key": "k1", "window": [0, 50]}]}
+    base = {"key": "k1", "hook": 7, "payoff": 7, "emotion": 7, "value": 7, "shareability": 7}
+    items, errs = judge.validate({"results": [{**base, "cause": {"what": "helicopter blows up the car", "t": 3.5}}]}, pk)
+    assert items and items[0]["cause"] == {"what": "helicopter blows up the car", "t": 3.5} and not errs
+    items, errs = judge.validate({"results": [{**base, "cause": "explosion"}]}, pk)
+    assert items and "cause" not in items[0] and any("cause" in e for e in errs)
+
+
+def test_cause_edits_open_on_the_cause_cut_the_silence_and_name_the_event():
+    from clipper import design as D
+    words = [{"w": "oh", "s": 9.0, "e": 9.2}, {"w": "no", "s": 9.3, "e": 9.5}, {"w": "way", "s": 9.6, "e": 9.9}, {"w": "wow", "s": 12.0, "e": 12.3}]
+    clip = {"final_start": 0.0, "final_end": 20.0, "hook_text": "STOP THE CAR!!", "cause": {"what": "helicopter blows up the car", "t": 5.0}}
+    r = D.cause_edits(clip, words)
+    assert r["ops"]["start_shift"] == 4.0                       # silent lead-in trimmed: opens 1 s before the cause
+    assert r["ops"]["skip"].split("-")[0] == "1.5" and float(r["ops"]["skip"].split("-")[1]) > 3.0   # 5.5 s - 4 s = 1.5 ... first word at 9.0 - 0.4 - 4 = 4.6
+    assert "HELICOPTER" in r["ops"]["hook"] and r["cue"]["text"].startswith("*HELICOPTER")
+    spoken_early = [{"w": w_, "s": 0.5 + k * 0.5, "e": 0.8 + k * 0.5} for k, w_ in enumerate("wait this is the part".split())] + words   # real speech before the cause: never trimmed
+    assert "start_shift" not in D.cause_edits(clip, spoken_early)["ops"]
+    assert D.cause_edits({"final_start": 0.0, "final_end": 20.0}, words)["ops"] == {}
+
+
+def test_dark_footage_gets_a_bounded_lift_and_bright_footage_none(tmp_path):
+    import subprocess
+    from clipper import layouts as L, render as R
+    from clipper.util import ffmpeg
+    dark, bright = tmp_path / "dark.mp4", tmp_path / "bright.mp4"
+    for f, col in ((dark, "0x202020"), (bright, "0xC0C0C0")):
+        subprocess.run([ffmpeg(), "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c={col}:s=320x180:d=3:r=10", str(f)], check=True)
+    g = R.dark_lift(dark, 0, 3)
+    assert g is not None and 1.0 < g <= 1.6
+    assert R.dark_lift(bright, 0, 3) is None
+    assert "eq=gamma=1.40" in L.graph("window_cam", {"cam": [0, 0, .3, .3]}, 1080, 1920, 30, lift=1.4)
+    assert "eq=gamma=1.40" not in L.graph("window_cam", {"cam": [0, 0, .3, .3]}, 1080, 1920, 30)
+
+
+def test_action_center_finds_motion_and_ignores_the_cam_corner(tmp_path):
+    import subprocess
+    from clipper import render as R
+    from clipper.util import ffmpeg
+    f = tmp_path / "m.mp4"   # a bright box sweeping on the RIGHT, plus constant flicker in the top-left (the stream's own webcam)
+    subprocess.run([ffmpeg(), "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=320x180:d=4:r=10",
+                    "-vf", "drawbox=x=220:y=100:w=40:h=40:color=white:t=fill:enable='lt(mod(t*10,2),1)',drawbox=x=0:y=0:w=60:h=40:color=white@0.9:t=fill:enable='gt(mod(t*10,2),1)'", str(f)], check=True)
+    cx, cy = R.action_center(f, 0.0, 3.0, None, (0, 0, 0.2, 0.25))
+    assert cx > 0.6 and cy > 0.5
+    zs = [{"t": 1.0, "dur": 2.0, "amt": 1.6, "ramp": 0.35}]
+    from clipper import layouts as L
+    g = L.graph("window_cam", {"cam": [0, 0, .3, .3]}, 1080, 1920, 30, zoom_ze=R.zoom_expr(1, zs), fit_wh=(1080, 540), focus=(cx, cy))
+    assert "eval=frame" in g and "in_w-1080" in g
+
+
+def test_reaction_without_a_visible_cause_is_flagged_and_a_cause_marker_clears_it():
+    from clipper import attention as A
+    words = [{"w": w, "s": 5.0 + i * 0.4, "e": 5.3 + i * 0.4} for i, w in enumerate(["Oh", "my", "god", "no", "f******", "way"])]
+    b = A.reaction_bursts(words)
+    assert b == [5.0]
+    still = [0.5] * 12                                   # nothing changes before the reaction
+    assert [f[1] for f in A.cause_findings(b, still)] == ["reaction_without_cause"]
+    assert A.cause_findings(b, still, cues_rel=[3.5]) == []                    # a cause label 1.5 s before: fine
+    busy = [0.5] * 3 + [9.0] + [0.5] * 8                  # something explodes at second 3
+    assert A.cause_findings(b, busy) == []
+    assert [f[1] for f in A.cause_findings(b, busy, luma=30.0)] == ["cause_too_dark"]   # it moves but the footage is too dark to read (the real complaint)
+    assert A.cause_findings(b, busy, cues_rel=[3.5], luma=30.0) == []                  # a cause label rescues it
+
+
+def test_streamer_memory_does_not_overwrite_the_content_profile_in_plan_json():
+    import inspect
+    from clipper import job as J
+    src = inspect.getsource(J)
+    blk = src[src.index("sprof = streamers.get"):src.index('jsave(j.p("plan.json"), {"clips": clips, "judging": cost, "profile": prof})')]
+    assert "\n        prof = streamers.get" not in blk and "sprof = streamers.get" in blk
+
+
+def test_design_validate_keeps_the_cause_flag_on_a_cue():
+    from clipper import design as D
+    clean, errs = D.validate({"cues": [{"s": 3.0, "e": 4.8, "text": "*WALL EXPLODES*", "cause": True}, {"s": 9.0, "text": "*LAUGHS*"}]}, 20.0)
+    assert clean["cues"][0].get("cause") is True and "cause" not in clean["cues"][1]

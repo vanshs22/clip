@@ -12,6 +12,8 @@ FPS = 4                 # samples per second
 STALL_S = 3.0           # a stretch this long with no change and no event is a scroll-away risk
 MOTION_MIN = 3.0        # mean abs gray difference (0-255) that counts as 'something changed'
 WINNER_MOTION = 19.9    # median mean-motion of 13 working GTA Shorts (validation/reference-shorts.md); lowest quartile ~10.5
+EXCLAIM = {"no", "oh", "god", "way", "wow", "omg", "holy", "what", "bro", "dude", "damn", "jesus"}   # tokens that make a burst of reaction
+CAUSE_WIN = (3.0, 1.0)   # a visible event must sit within 3 s before .. 1 s after the first exclamation
 OPEN_S = 1.0            # the first second must already have motion, words or a headline
 
 
@@ -112,6 +114,38 @@ def analyse(dur, mot, loud=None, ev=None, speech_db=-38.0):
     return {"curve": [round(float(x), 2) for x in curve], "findings": out, "stats": stats}
 
 
+def reaction_bursts(words, start=0.0, gap=2.0, min_tokens=3):
+    """Clip-relative start times of reaction bursts: >= min_tokens exclamation tokens (EXCLAIM, ignoring punctuation/masking) with no gap over `gap` s between them."""
+    import re as _re
+    toks = [w for w in words if _re.sub(r"[^a-z]", "", str(w["w"]).lower()) in EXCLAIM]
+    out, cur = [], []
+    for w in toks:
+        if cur and w["s"] - cur[-1]["s"] > gap:
+            if len(cur) >= min_tokens:
+                out.append(round(cur[0]["s"] - start, 2))
+            cur = []
+        cur.append(w)
+    if len(cur) >= min_tokens:
+        out.append(round(cur[0]["s"] - start, 2))
+    return out
+
+
+def cause_findings(bursts, mps, cues_rel=(), luma=None, dark_floor=70.0):
+    """Editor rule: a reaction needs a visible CAUSE. For each burst time t (clip seconds): ok when a cause cue lies in [t-3, t+1], or the picture changes (motion per second >= 2x MOTION_MIN)
+    somewhere in that window, and the footage is not too dark to read. -> [(severity, code, t, problem, fix)]."""
+    out = []
+    for t in bursts:
+        lo, hi = max(0.0, t - CAUSE_WIN[0]), t + CAUSE_WIN[1]
+        marked = any(lo <= c <= hi for c in cues_rel)
+        moving = any(mps[i] >= MOTION_MIN * 2 for i in range(int(lo), min(len(mps), int(hi) + 1)))
+        if not marked and not moving:
+            out.append(("major", "reaction_without_cause", float(t), f"'no way'-type reaction at {t:.1f} s but nothing visible changes in the 3 s before it",
+                        "start at the event (clip start_shift), cut the silence between event and reaction, add a cause label/punch-in, or pick another clip"))
+        elif luma is not None and luma < dark_floor and not marked:
+            out.append(("minor", "cause_too_dark", float(t), f"the event before the reaction at {t:.1f} s is on very dark footage (luma {luma:.0f})", "lift the footage (window_cam lifts it automatically) or zoom on the action"))
+    return out
+
+
 def strip(path, dur, out_png, labels=None):
     """Contact strip: 0-3 s every 0.25 s, then every second. Each frame has its time and the clip's events printed under it. -> out_png or None."""
     from .util import ffmpeg
@@ -149,6 +183,9 @@ def review(path, dur, words=(), start=0.0, zooms=(), sfx=(), cues=(), headline_s
         return {"curve": [], "findings": [("major", "unreadable", 0.0, "could not decode the clip for the attention review", "re-render")], "stats": {}, "strip": None}
     mot = motion(fr)
     res = analyse(dur, mot, loudness_per_second(path, dur), events_per_second(dur, words, start, zooms, sfx, cues, headline_s))
+    n = max(1, int(np.ceil(dur)))
+    mps = [float(mot[int(i * FPS):int((i + 1) * FPS)].mean()) if len(mot[int(i * FPS):int((i + 1) * FPS)]) else 0.0 for i in range(n)]
+    res["findings"] += cause_findings(reaction_bursts(words, start), mps, [c["s"] - start for c in cues if c.get("cause")], float(fr.mean()))
     ts = [i * 0.25 for i in range(13)] + [3 + i for i in range(1, int(max(0, dur - 3)))] + ([dur - 0.1] if dur > 3.2 else [])
     labels = {}
 

@@ -28,6 +28,7 @@ This is a review lens, not an impersonation: write findings in plain editor's la
 | framing | space | zoom count/size, source-cut storm, restless crop, low-res source |
 | frames | plane | exposure, flat/blank frames, frozen picture (ffmpeg signalstats on the render) |
 | audio | craft | integrated loudness vs -14 LUFS, true peak (ebur128) |
+| cause | story | `reaction_without_cause` (exclamation burst, nothing visible changes in the 3 s before), `cause_too_dark`; fix: start at the event, cut the silence, label/zoom the cause, or drop the clip |
 | vision | emotion + eye-trace + plane + space | you, on contact sheets: face cropped, caption over a face, unreadable caption, layout, smearing, stray overlays |
 
 ## Finding anatomy
@@ -35,6 +36,7 @@ severity (blocker 25 / major 10 / minor 2 points) · clip · timestamp · proble
 `fix_target` says which stage to change: `source` and `transcript` mean the clip cannot be fixed by editing (tell the user); `selection` means re-select or drop.
 
 ## Rules
+- **Cause before reaction**: for every shout or reaction in a clip, name (from the frames) what the viewer sees that causes it, and when. If you cannot, the clip fails: say so as a blocker with fix_target `selection`.
 - A fix is applied once per (clip, issue). If the same problem returns, it is escalated to you, not retried.
 - Never loosen a critic to get a pass. If you disagree with a finding, tell the user why and leave it.
 - Suspect fixes that fight each other (e.g. trimming filler exposes a sentence that needs setup): stop and re-select that moment.

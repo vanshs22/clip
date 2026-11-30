@@ -674,7 +674,17 @@ def cmd_design(a):
         if c.get("headline") is None and (c.get("hook_text") or c.get("title")):  # real run: the judge's hook_text never reached the picture, so the first 3 s had no headline
             ops["hook"] = "auto"
             dz.setdefault("why", []).append(f"headline on the first 3 s: '{c.get('hook_text') or c.get('title')}' (turn off: clipper edit JOB {c['id']} --hook off)")
+        co = dz.pop("cause_ops", None) or {}
+        ops["design"].pop("cause_ops", None)
         J.edit_clip(j, c["id"], ops)
+        if co.get("start_shift"):  # the clip's bounds move first: the skip is clip-relative to the NEW start
+            J.edit_clip(j, c["id"], {"start_shift": co["start_shift"]})
+        for k in ("skip", "hook"):  # each on its own: a skip that cannot be applied (too short once snapped between words) must not stop the headline or the rest of design
+            if co.get(k):
+                try:
+                    J.edit_clip(j, c["id"], {k: co[k]})
+                except SystemExit as e:
+                    print(f"   - cause edit '{k}' not applied: {e}")
         print(f"clip {c['id']}: zooms={[(z['t'], z['kind']) for z in dz.get('zooms', [])]} sfx={dz.get('sfx')} tighten={dz.get('tighten')} music={(dz.get('music') or {}).get('title')}")
         for w in dz.get("why", []):
             print(f"   - {w}")

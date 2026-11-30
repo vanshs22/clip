@@ -21,7 +21,7 @@ ENC_ARGS = {
 }
 
 
-RENDER_REV = 6  # bump when caption/filter output changes: the cache key is built from inputs only, so a code fix alone left stale renders in place
+RENDER_REV = 7  # bump when caption/filter output changes: the cache key is built from inputs only, so a code fix alone left stale renders in place
 
 def _test_encode(enc):
     """A real 0.2 s test encode: an encoder that is merely listed (no GPU, wrong driver) fails here, not mid-render."""
@@ -97,6 +97,44 @@ def _lerp(kf, tail):
     return expr
 
 
+def dark_lift(path, ss, dur, box=None, floor=70.0):
+    """Gamma that lifts dark footage so the event is READABLE: mean luma (0-255) of the clip's game region, sampled at 1 fps through ffmpeg signalstats. >= floor -> None (no change);
+    below it a bounded lift (1.0-1.6). Real run: a night-time chase at luma ~40 was a black window nobody could read the cause in."""
+    import re as _re
+    x, y, w, h = box or (0, 0, 1, 1)
+    vf = f"fps=1,crop=iw*{w:.3f}:ih*{h:.3f}:iw*{x:.3f}:ih*{y:.3f},scale=160:-2,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-"
+    try:
+        r = run([ffmpeg(), "-hide_banner", "-nostats", "-ss", f"{max(0.0, ss):.2f}", "-t", f"{dur:.2f}", "-i", str(path), "-an", "-vf", vf, "-f", "null", "-"])
+        v = [float(m) for m in _re.findall(r"YAVG=([\d.]+)", (r.stdout or "") + (r.stderr or ""))]
+    except Exception:
+        return None
+    if not v:
+        return None
+    m = sum(v) / len(v)
+    return None if m >= floor else round(min(1.6, 1.0 + (floor - m) / 60.0), 2)
+
+
+def action_center(path, t0, dur, game=None, cam=None):
+    """Where the action is: centroid of frame-to-frame change over [t0, t0+dur) of the source, as fractions (x, y) of the GAME region; the stream's own webcam corner is masked
+    out (it moves with the streamer, not with the game). Falls back to the centre. Motion centroid, not object recognition."""
+    import numpy as np
+    from . import attention as AT
+    fr = AT.frames_range(path, t0, dur)
+    if fr is None or len(fr) < 3:
+        return (0.5, 0.5)
+    d = np.abs(fr[1:].astype("int16") - fr[:-1].astype("int16")).sum(axis=0).astype("float64")
+    Hh, Ww = d.shape
+    if cam:
+        d[:int(cam[1] * Hh + cam[3] * Hh) + 1, :int(cam[0] * Ww + cam[2] * Ww) + 1] = 0
+    gx, gy, gw, gh = game or (0, 0, 1, 1)
+    sub = d[int(gy * Hh):max(int(gy * Hh) + 1, int((gy + gh) * Hh)), int(gx * Ww):max(int(gx * Ww) + 1, int((gx + gw) * Ww))]
+    if sub.sum() <= 0:
+        return (0.5, 0.5)
+    ys, xs = np.mgrid[0:sub.shape[0], 0:sub.shape[1]]
+    cx, cy = float((xs * sub).sum() / sub.sum()) / sub.shape[1], float((ys * sub).sum() / sub.sum()) / sub.shape[0]
+    return (round(min(max(cx, 0.15), 0.85), 3), round(min(max(cy, 0.15), 0.85), 3))
+
+
 def crop_expr(shots, cuts_rel):
     """shots: per-shot keyframes [[t,x],..] (clip-relative). One expression: it moves only INSIDE a shot, and jumps AT a cut.
     If everything sits within 6% of width, a single static value is used: no needless movement."""
@@ -140,7 +178,7 @@ def vfilter(info, layout, fx, ass, zoom, w=W, h=H, zooms=(), sharp=False, split=
                 f"[p]crop=ih:ih:'(iw-ih)*clip((({other})-{sq / 2:.4f})/{max(1 - sq, 0.01):.4f},0,1)':0,scale={d}:{d}:{sc},setsar=1,format=yuva420p,"
                 f"geq=lum='p(X,Y)':cb='p(X,Y)':cr='p(X,Y)':a='if(lte(hypot(X-{d / 2},Y-{d / 2}),{d / 2}),255,0)'[pp];[mm][pp]overlay={int(w * .62)}:{int(h * .06)}:format=auto[base]")
     elif lay:
-        base = layouts.graph(layout, lay.get("regions"), w, h, info["fps"], lay.get("pct"), lay.get("swap"), lay.get("filler_idx"), sc, lay.get("cam_idx"), lay.get("cam_up"))
+        base = layouts.graph(layout, lay.get("regions"), w, h, info["fps"], lay.get("pct"), lay.get("swap"), lay.get("filler_idx"), sc, lay.get("cam_idx"), lay.get("cam_up"), lay.get("lift"), lay.get("zoom_ze"), lay.get("fit_wh"), lay.get("focus") or (0.5, 0.5))
     elif layout == "fit":
         base = (f"[0:v]split[a][b];[a]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=30:5[bg];"
                 f"[b]scale={w}:-2:{sc}[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2{z}[base]")
@@ -479,6 +517,15 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
     if lay and layout in FILLER:
         lay["filler_idx"] = 1 + len(broll) + (1 if logo else 0)
         extra += ["-stream_loop", "-1", "-i", filler]
+    if lay and layout == "window_cam":
+        gbox = (clip.get("regions") or {}).get("game")
+        lay["lift"] = dark_lift(inp, ss, dur, gbox)
+        zs = [{"t": round(q["s"] - s - 0.15, 2), "dur": 2.0, "amt": 1.6, "ramp": 0.35} for q in clip.get("cues") or [] if q.get("cause") and 0.2 < q["s"] - s < dur - 1.0]
+        if zs:  # editor rule: show the cause, then the reaction: a punch-in on the action at the cause second
+            ar = (vinfo["width"] * (gbox[2] if gbox else 1)) / max(1.0, vinfo["height"] * (gbox[3] if gbox else 1))
+            fw = min(W, layouts.WIN_H * H * ar)
+            lay["zoom_ze"], lay["fit_wh"] = zoom_expr(1, zs), (fw, fw / ar)
+            lay["focus"] = action_center(inp, next(q["s"] for q in clip["cues"] if q.get("cause")) - 0.15, 2.0, gbox, (clip.get("regions") or {}).get("cam"))
     cam_extra = 0
     if lay and (clip.get("regions") or {}).get("cam"):  # how much the webcam is enlarged: source pixels of the cam box vs the pixels it fills in the output
         slot = next((sl for sl in layouts.slots(layout, clip.get("pct"), bool(clip.get("swap"))) if sl[0] == "cam"), None)

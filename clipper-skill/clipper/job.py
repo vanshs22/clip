@@ -738,10 +738,10 @@ def _select(j, o):
               "zooms": auto_zoom(c, layout)} for i, c in enumerate(top)]  # style None = the job default, resolved at render time
     try:  # a layout approved for this channel before is PROPOSED again (never applied: layouts need the user's yes each time)
         from . import streamers
-        prof = streamers.get(channel_of(j))
-        if prof and prof.get("cam") and prof.get("layout"):
+        sprof = streamers.get(channel_of(j))  # NOT `prof`: that name holds the content profile ("irl", "gaming") that is written to plan.json below (real bug: it was overwritten with this dict)
+        if sprof and sprof.get("cam") and sprof.get("layout"):
             for c in clips:
-                c["layout_proposal"] = {"layout": prof["layout"], "regions": {k: prof[k] for k in ("cam", "game") if prof.get(k)}, "status": "proposed", "reason": f"saved for {channel_of(j)}"}
+                c["layout_proposal"] = {"layout": sprof["layout"], "regions": {k: sprof[k] for k in ("cam", "game") if sprof.get(k)}, "status": "proposed", "reason": f"saved for {channel_of(j)}"}
     except Exception:
         pass
     prev = {c.get("key"): c for c in (jload(j.p("plan.prev.json"), {}) or {}).get("clips", []) if c.get("key")}
