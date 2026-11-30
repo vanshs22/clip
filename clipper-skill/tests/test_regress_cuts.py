@@ -1758,3 +1758,13 @@ def test_story_findings_flag_no_story_dead_tail_and_front_loaded_payoff():
     assert [f[1] for f in A.story_findings({**base, "story": {**st, "payoff_t": 103.0}})] == ["dead_tail_after_payoff", "payoff_front_loaded"]
     assert A.story_findings({**base, "story": {**st, "payoff_t": 127.0}}) == []
     assert A.story_findings({"final_start": 0.0, "final_end": 9.0, "kind": "event"}) == []
+
+
+def test_story_edits_start_at_the_setup_and_end_on_a_pause_not_mid_phrase():
+    from clipper import design as D
+    ws = [{"w": w, "s": 100.0 + i * 0.3, "e": 100.25 + i * 0.3} for i, w in enumerate("fast and furious reference right there if you know you know".split())]
+    ws += [{"w": "Everything", "s": 106.0, "e": 106.5}]            # 1.2 s pause, then a new phrase
+    clip = {"final_start": 80.0, "final_end": 110.0, "story": {"hook": "h", "payoff": "p", "wow": "a specific wow here", "payoff_t": 100.0, "setup_t": 95.0}}
+    r = D.story_edits(clip, ws)
+    assert r["ops"]["start_shift"] == 14.7                                   # 95.0 - 0.3 - 80
+    assert abs((110.0 + r["ops"]["end_shift"]) - 103.6) < 0.2                 # the end of "know you know", not mid-phrase and not at 102.6

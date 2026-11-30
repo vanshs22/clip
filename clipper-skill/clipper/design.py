@@ -180,6 +180,19 @@ def cause_edits(clip, words):
 BUTTON_S = 2.6   # seconds the clip keeps running after the payoff lands: the reaction/button, then out. Longer = the viewer feels the story is over and leaves.
 
 
+def _button_end(words, pt, e):
+    """Where the clip should end: about BUTTON_S after the payoff, but on the end of a phrase (a pause of 0.45 s or terminal punctuation), never mid-phrase. Falls back to pt + BUTTON_S."""
+    t_min = pt + BUTTON_S - 0.8
+    cand = [w for w in words if t_min <= w["e"] <= min(e, pt + BUTTON_S + 2.2)]
+    for k, w in enumerate(words):
+        if w not in cand:
+            continue
+        nxt = words[k + 1] if k + 1 < len(words) else None
+        if re.search(r"[.!?]$", w["w"].strip()) or nxt is None or nxt["s"] - w["e"] >= 0.45:
+            return round(min(e, w["e"] + 0.15), 3)
+    return round(min(e, pt + BUTTON_S), 3)
+
+
 def story_edits(clip, words):
     """Editor rule: a clip is a STORY, not a slice. clip['story'] = {"hook", "payoff", "wow", "payoff_t" (source seconds)}. -> {"ops": {...edit ops...}, "cue": {...} | None, "why": [..]}.
     - the headline IS the hook question/promise (what makes a stranger stay), not a description of the scene;
@@ -192,13 +205,19 @@ def story_edits(clip, words):
     if not (s + 1.0 <= pt <= e):
         return {"ops": {}, "cue": None, "why": [f"story payoff at {pt:.1f}s is outside the clip: ignored"]}
     ops, why = {}, []
+    su = st.get("setup_t")
+    if su is not None and su - s > 1.0 and su < pt - 0.5:  # cut everything before the shortest setup that makes the payoff land
+        ops["start_shift"] = round(float(su) - 0.3 - s, 2)
+        why.append(f"story starts at its setup: {ops['start_shift']:.1f}s of build-up cut")
     if st.get("hook"):
         ops["hook"] = st["hook"]
         why.append(f"headline is the hook: '{st['hook']}'")
-    if e - pt > BUTTON_S + 0.6:
-        ops["end_shift"] = round(-(e - pt - BUTTON_S), 2)
-        why.append(f"ends {BUTTON_S:.1f}s after the payoff ({-ops['end_shift']:.1f}s of tail cut)")
-    cue = {"s": round(pt - 0.1, 2), "e": round(pt + 1.9, 2), "text": f"*{st['wow'].upper()[:20].strip()}*", "cause": True}
+    end_t = _button_end(words, pt, e)
+    if e - end_t > 0.6:
+        ops["end_shift"] = round(end_t - e, 2)
+        why.append(f"ends {end_t - pt:.1f}s after the payoff, on a pause ({e - end_t:.1f}s of tail cut)")
+    lab = (st.get("label") or "").strip() or st["wow"][:22].rsplit(" ", 1)[0] if len(st["wow"]) > 22 else (st.get("label") or st["wow"]).strip()   # explicit label, else the wow cut at a word boundary
+    cue = {"s": round(pt - 0.1, 2), "e": round(pt + 1.9, 2), "text": f"*{lab.upper()[:22].strip()}*", "cause": True}
     why.append(f"payoff '{st['payoff']}' labelled and punched in at {pt - s:.1f}s")
     return {"ops": ops, "cue": cue, "why": why}
 
