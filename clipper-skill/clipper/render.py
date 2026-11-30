@@ -135,6 +135,14 @@ def action_center(path, t0, dur, game=None, cam=None):
     return (round(min(max(cx, 0.15), 0.85), 3), round(min(max(cy, 0.15), 0.85), 3))
 
 
+def _answer(clip, s, dur):
+    """(text, t_rel, dur) for the headline flip: the story's answer shows from the payoff cue (clip-relative) to the end of the clip, or None."""
+    st = clip.get("story") or {}
+    causes = [q for q in clip.get("cues") or [] if q.get("cause")]
+    cue = max(causes, key=lambda q: q["s"]) if (causes and st.get("answer")) else None   # the payoff cue is the last cause cue (times already on the render clock)
+    return (st["answer"], round(cue["s"] - s, 2), dur) if cue else None
+
+
 def crop_expr(shots, cuts_rel):
     """shots: per-shot keyframes [[t,x],..] (clip-relative). One expression: it moves only INSIDE a shot, and jumps AT a cut.
     If everything sits within 6% of width, a single static value is used: no needless movement."""
@@ -463,7 +471,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
     if (sty != "none" and cw) or hook or clip.get("progress") or card:
         cw = cw if sty != "none" else []
         st = captions.style(sty if sty != "none" else "bold_pop", sfile)
-        txt = captions.build(cw, s, st, cap.get("scale", 1.0) * (1.2 if layout == "window_cam" else 1.0), y_offset=int(cap.get("y", 0)) + (-70 if layout == "window_cam" else 0), safe=(platforms.get(opts.get("platform"))["safe"]), speaker_at=_speaker_lookup(spk), hook=hook, hook_dur=(dur if clip.get("headline_full") else 3.0), cue_dy=(-190 if layout == "window_cam" else -210), hook_style=clip.get("hook_style"), cues=clip.get("cues"), seam_y=(int(layouts.band(layout, clip.get("pct")) * H) if layout in ("split", "basecam", "half", "game_ui", "mosaic", "duo_split") else int(H * (0.765 if layout == "window_cam" else 0.62))), hook_y=(540 if layout in ("small_facecam", "circle_facecam", "dual_facecam") else 150 if layout == "window_cam" else None), progress=dur if clip.get("progress") else None, cap=cap, card=card)
+        txt = captions.build(cw, s, st, cap.get("scale", 1.0) * (1.2 if layout == "window_cam" else 1.0), y_offset=int(cap.get("y", 0)) + (-70 if layout == "window_cam" else 0), safe=(platforms.get(opts.get("platform"))["safe"]), speaker_at=_speaker_lookup(spk), hook=hook, hook_dur=(dur if clip.get("headline_full") else 3.0), cue_dy=(-190 if layout == "window_cam" else -210), answer=_answer(clip, s, dur), no_dim=(layout == "window_cam"), hook_style=clip.get("hook_style"), cues=clip.get("cues"), seam_y=(int(layouts.band(layout, clip.get("pct")) * H) if layout in ("split", "basecam", "half", "game_ui", "mosaic", "duo_split") else int(H * (0.765 if layout == "window_cam" else 0.62))), hook_y=(540 if layout in ("small_facecam", "circle_facecam", "dual_facecam") else 150 if layout == "window_cam" else None), progress=dur if clip.get("progress") else None, cap=cap, card=card)
         if sty != "none":
             emo = [dict(x, y=captions.emoji_y(st, cap.get("scale", 1.0))) for x in captions.emoji_events(cw, s, st, cap, dur)]
         (out_dir / f"clip_{clip['id']:02d}.ass").write_text(txt, encoding="utf-8")

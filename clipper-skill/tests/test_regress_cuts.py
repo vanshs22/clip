@@ -1783,3 +1783,13 @@ def test_short_clips_can_auto_correct_a_tight_caption_offset():
     from clipper import cli
     src = inspect.getsource(cli.cmd_verify)
     assert 'cr["matched"] >= 8 and cr["late_share"] <= 0.15' in src
+
+
+def test_headline_flips_from_question_to_answer_at_the_payoff():
+    from clipper import captions as C, render as R
+    ass = C.build([{"w": "hello", "s": 0.5, "e": 0.9, "i": 0}], 0.0, "kinetic", hook="Did GTA 6 copy Fast & Furious?", hook_dur=3.0, answer=("YES: SAME BEACH ENDING", 4.0, 7.0))
+    hooks = [l for l in ass.splitlines() if ",Hook," in l and l.startswith("Dialogue")]
+    assert len(hooks) == 2 and "DID GTA 6" in hooks[0] and "SAME BEACH" in hooks[1]
+    assert hooks[0].split(",")[2] == "0:00:04.00"                                  # the question stays up until the answer replaces it
+    clip = {"story": {"answer": "YES", "payoff": "p"}, "cues": [{"s": 2.0, "cause": True}, {"s": 5.0, "cause": True}]}
+    assert R._answer(clip, 0.0, 9.0) == ("YES", 5.0, 9.0) and R._answer({"story": {}, "cues": []}, 0.0, 9.0) is None

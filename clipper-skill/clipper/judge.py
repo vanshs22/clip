@@ -35,7 +35,7 @@ RUBRIC = {
     "title": "<=100 chars, plain description of the moment (used for the file name and metadata).",
     "hook_alt": "<=60 chars, optional: a DIFFERENT first-3-seconds headline for an A/B variant (`clipper variants JOB N --headline ...`).",
     "hook_text": "<=60 chars, a punchy on-screen headline for the first 3 seconds, in the clip's own language. Optional.",
-    "story": "{\"hook\": <=40 chars (it is the on-screen headline: two lines max), the QUESTION or PROMISE that makes a stranger stay (e.g. \"Did GTA 6 copy Fast & Furious?\"), \"payoff_t\": seconds from this candidate's start where the answer/reveal LANDS, \"setup_t\": optional, seconds from the candidate start where the SHORTEST setup that makes the payoff land begins (everything before it is cut), \"payoff\": <=40 chars what the reveal is, \"wow\": <=40 chars the ONE specific thing a viewer would remember and tell a friend, \"label\": optional <=20 chars shown as a pill at the payoff (e.g. \"F&F ENDING TRIBUTE\")}. REQUIRED for every clip you rank. If `wow` cannot be anything but \"reaction\", \"no way\", \"funny\", \"crazy\", the clip has no story: score hook and payoff at most 4. A loud streamer saying \"no way\" over nothing is not a story.",
+    "story": "{\"hook\": <=40 chars (it is the on-screen headline: two lines max), the QUESTION or PROMISE that makes a stranger stay (e.g. \"Did GTA 6 copy Fast & Furious?\"), \"payoff_t\": seconds from this candidate's start where the answer/reveal LANDS, \"setup_t\": optional, seconds from the candidate start where the SHORTEST setup that makes the payoff land begins (everything before it is cut), \"payoff\": <=40 chars what the reveal is, \"wow\": <=40 chars the ONE specific thing a viewer would remember and tell a friend, \"answer\": <=40 chars, the ANSWER to the hook stated in words (the headline flips from the question to this at the payoff; a clip whose picture cannot prove the claim MUST state it, e.g. \"YES: THE SAME BEACH ENDING AS FURIOUS 7\"), \"label\": optional <=20 chars shown as a pill at the payoff (e.g. \"F&F ENDING TRIBUTE\")}. REQUIRED for every clip you rank. If `wow` cannot be anything but \"reaction\", \"no way\", \"funny\", \"crazy\", the clip has no story: score hook and payoff at most 4. A loud streamer saying \"no way\" over nothing is not a story.",
     "cause": "{\"what\": <=40 chars, the EVENT the viewer must SEE for any exclamation to make sense (e.g. \"helicopter blows up the car\"), \"t\": seconds from this candidate's start where it becomes visible}. It is what the FIRST exclamation reacts to (the shot the first \"no way\" sits over), not the biggest event in the clip. Optional for talk; REQUIRED for reaction clips (hook_type reaction/action): a reaction without a visible cause scores low and is rejected by the cause_visible critic. hook_text must NAME this event, not only the emotion.",
     "reason": "<=200 chars: why this ranks where it does, citing evidence (words, chat, audio).",
     "flags": "any of: " + ", ".join(FLAGS),
@@ -169,6 +169,8 @@ def validate(sub, pk):
                 errs.append(f"{tag} ({ck}): story.wow '{wow}' is generic: name the specific thing a viewer would retell; story ignored")
             else:
                 it["story"] = {"hook": re.sub(r"[\x00-\x1f]", " ", sty["hook"])[:40].strip(), "payoff": re.sub(r"[\x00-\x1f]", " ", sty["payoff"])[:40].strip(), "wow": wow, "payoff_t": round(float(sty["payoff_t"]), 2)}
+                if isinstance(sty.get("answer"), str) and sty["answer"].strip():
+                    it["story"]["answer"] = re.sub(r"[\x00-\x1f]", " ", sty["answer"])[:40].strip()
                 if isinstance(sty.get("label"), str) and sty["label"].strip():
                     it["story"]["label"] = re.sub(r"[\x00-\x1f]", " ", sty["label"])[:20].strip()
                 su = sty.get("setup_t")
@@ -239,6 +241,8 @@ def select(words, cands, n, judgments, reaction=None):
             c["hook_text"], c["reason"], c["flags"] = j.get("hook_text"), j.get("reason"), list(j.get("flags", []))
             if j.get("story"):  # payoff_t is relative to the candidate start; the clip carries SOURCE seconds
                 c["story"] = {**j["story"], "payoff_t": round(c["final_start"] + j["story"]["payoff_t"], 2)}
+                if "answer" in j["story"]:
+                    c["story"]["answer"] = j["story"]["answer"]
                 if "label" in j["story"]:
                     c["story"]["label"] = j["story"]["label"]
                 if "setup_t" in j["story"]:

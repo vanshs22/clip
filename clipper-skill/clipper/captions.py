@@ -345,11 +345,13 @@ def card_lines(text, height):
     return lines, 40
 
 
-def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=None, speaker_at=None, hook=None, progress=None, cap=None, card=None, safe=None, hook_y=None, hook_dur=3.0, cue_dy=-210, seam_y=None, cues=None, hook_style=None):
+def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=None, speaker_at=None, hook=None, progress=None, cap=None, card=None, safe=None, hook_y=None, hook_dur=3.0, cue_dy=-210, seam_y=None, cues=None, hook_style=None, answer=None, no_dim=False):
     """words: only the clip's words (absolute times; "i" = transcript index if known). start: clip start in source time. speaker_at(t) -> speaker index or None.
     hook: headline text shown in a box at the top for the first 3 s. progress: clip duration in s -> a thin bar along the bottom that fills over the clip.
     cap: the clip's caption dict (emphasis/emoji flags and the model's edits)."""
     p = style(preset, style_file) if not isinstance(preset, dict) or "font_is_system" not in preset else preset
+    if no_dim:  # spoken words fade to ~55% in some presets: on a busy blurred band that reads as low contrast; this layout keeps every word fully visible
+        p = {**p, "dim": None}
     if any(re.search(r"[\u0900-\u097F]", w["w"]) for w in words):  # Devanagari: Poppins/Anton have no such glyphs (tofu boxes); the bundled Noto face covers it and Latin
         p = {**p, "font": "Noto Sans Devanagari", "bold": 1, "upper": False, "font_is_system": False}
     size, mv = int(p["size"] * scale), max(p["mv"], (safe or {}).get("bottom", 0)) + y_offset  # never under the platform UI band
@@ -441,7 +443,11 @@ def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=Non
     if hook:
         hl, hs = hook_lines(hook)
         fn = "\\b1\\fnNoto Sans Devanagari" if re.search(r"[\u0900-\u097F]", str(hook)) else ""  # Anton has no Devanagari: its fallback mis-orders the vowel signs
-        lines.append(f"Dialogue: 2,{_t(0)},{_t(hook_dur)},Hook,,0,0,{int(hook_y or 0)},,{{\\fad(120,200)}}{{\\fs{hs}{fn}}}" + "\\N".join(hl))
+        q_end = answer[1] if (answer and answer[0] and answer[1] > hook_dur) else hook_dur   # the question stays up until the answer replaces it
+        lines.append(f"Dialogue: 2,{_t(0)},{_t(q_end)},Hook,,0,0,{int(hook_y or 0)},,{{\\fad(120,200)}}{{\\fs{hs}{fn}}}" + "\\N".join(hl))
+        if answer and answer[0] and answer[1] > 0.5:  # the headline FLIPS from the question to the answer when the payoff lands: a question the clip never answers is clickbait
+            al, afs = hook_lines(answer[0])
+            lines.append(f"Dialogue: 2,{_t(answer[1])},{_t(answer[2])},Hook,,0,0,{int(hook_y or 0)},,{{\\fad(150,200)}}{{\\fs{afs}{fn}}}" + "\\N".join(al))
     if progress:
         lines.append(f"Dialogue: 2,{_t(0)},{_t(progress)},Default,,0,0,0,,{{\\an7\\pos(0,{H - 22})\\1c&H00FFFFFF&\\bord0\\shad0\\fscx0\\t(0,{int(progress * 1000)},\\fscx100)\\p1}}m 0 0 l {W} 0 {W} 14 0 14")
     return "\n".join(lines) + "\n"
