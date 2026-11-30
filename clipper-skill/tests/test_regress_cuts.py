@@ -1556,3 +1556,11 @@ def test_qc_duration_expects_the_cold_open_teaser_on_top():
     from clipper import render as R
     src = inspect.getsource(R.qc)
     assert 'co["b"] - co["a"]' in src and 'not clip.get("skips")' in src
+
+
+def test_window_cam_layout_graph_and_caption_band():
+    from clipper import layouts as L
+    g = L.graph("window_cam", {"cam": [0, 0, .29, .29], "game": [0, .056, 1, .888]}, 1080, 1920, 30)
+    assert "boxblur" in g and "force_original_aspect_ratio=decrease" in g and "(main_w-overlay_w)/2" in g and g.count("overlay=") == 3
+    assert L.recommend("irl", 16 / 9)[0]["layout"] == "window_cam"
+    assert "window_cam" in open(__import__("clipper.render", fromlist=["x"]).__file__).read()

@@ -14,6 +14,7 @@ LAYOUTS = {
     "circle_facecam": (0, ("cam",), "game fills the frame, round webcam top-right"),
     "game_ui":       (.30, ("cam", "ui"), "webcam on top, game below, a UI panel (score/map) over the game"),
     "mosaic":        (.30, ("cam", "ui"), "webcam and UI panel side by side on top, game below"),
+    "window_cam":    (0, ("cam",), "whole game as a 16:9 window in the middle over a blurred copy of itself, round webcam above it, captions in the band below"),
     "dual_facecam":  (0, ("cam", "cam2"), "game fills the frame, two round webcams on top (duo streams)"),
     "duo_split":     (.30, ("cam", "cam2"), "two webcams side by side on top, game below"),
     "filler":        (.50, (), "content on top, looping filler video (parkour/satisfying) below"),
@@ -21,6 +22,7 @@ LAYOUTS = {
     "story_filler":  (.30, ("filler",), "text card on top, looping filler video below (story-time format)"),
     "speaker_pip":   (0, (), "follows whoever speaks full-frame, a small round window shows the other person (needs both visible: the speaker map decides)"),
 }
+WIN_Y, WIN_H = .335, .33   # window_cam: the game window spans .335-.665 of the height (a 16:9 picture at full width needs .316)
 SWAPPABLE = {"split", "basecam", "half", "game_ui", "mosaic", "duo_split", "filler"}  # --swap puts the game on top
 CARD = ("story_card", "story_filler")  # their top strip is a text card drawn in the caption file (captions.build card=...)
 NO_REGION_NEEDS = {"story_filler": ()}
@@ -46,8 +48,9 @@ def recommend(profile, aspect, speakers=None):
     """Local starting point only (the model looks at the frame and decides; the user approves). -> [{"layout", "why", "needs"}]"""
     if aspect <= 9 / 16 + 0.01:
         return [{"layout": "fill", "why": "the source is already vertical", "needs": []}]
-    if profile in ("gaming", "sports"):
-        return [{"layout": "split", "why": "gameplay with a streamer webcam: webcam strip on top, game below", "needs": ["cam"]},
+    if profile in ("gaming", "sports", "irl"):
+        return [{"layout": "window_cam", "why": "whole game picture stays visible as a window over a blurred backdrop, round webcam above, captions below it (no crop, nothing off-frame)", "needs": ["cam"]},
+                {"layout": "split", "why": "gameplay with a streamer webcam: webcam strip on top, game below", "needs": ["cam"]},
                 {"layout": "circle_facecam", "why": "keep the whole game visible with a small round webcam", "needs": ["cam"]},
                 {"layout": "fit", "why": "no webcam: whole frame over a blurred backdrop", "needs": []}]
     if speakers and speakers >= 2:
@@ -65,6 +68,9 @@ def slots(layout, pct=None, swap=False):
     if layout in ("small_facecam", "circle_facecam"):
         shape = SQ if layout == "circle_facecam" else "rect"
         return [("game", (0, 0, 1, 1), "rect"), ("cam", (.60, .06, .34, 0), shape)]
+    if layout == "window_cam":
+        # top band: headline + round cam; middle: the game picture at full width (nothing cropped); bottom band: captions (see render.caption_y)
+        return [("game", (0, 0, 1, 1), "blur"), ("game", (0, WIN_Y, 1, WIN_H), "fit"), ("cam", (.33, .135, .34, 0), SQ)]
     if layout == "dual_facecam":
         return [("game", (0, 0, 1, 1), "rect"), ("cam", (.10, .06, .30, 0), SQ), ("cam2", (.60, .06, .30, 0), SQ)]
     if layout == "fullscreen":
@@ -114,7 +120,11 @@ def graph(layout, regions, w, h, fps, pct=None, swap=False, filler_idx=None, sc=
                 post = f",cas={min(0.8, 0.25 + 0.2 * cam_up):.2f}"
             else:
                 post = ""
-            if hh:  # fixed rect: zoom to fill
+            if hh and shape == "blur":  # backdrop: the same picture, zoomed to fill, heavily blurred and slightly darkened
+                g.append(f"[{il}]{cr},scale={even(ww * w)}:{even(hh * h)}:force_original_aspect_ratio=increase:flags=bilinear,crop={even(ww * w)}:{even(hh * h)},boxblur=36:4,eq=gamma=1.5:brightness=-0.02:saturation=1.35,setsar=1[{lab}]")
+            elif hh and shape == "fit":  # the whole region inside the rect, nothing cropped, centred in it (one Lanczos scale, light sharpen)
+                g.append(f"[{il}]{cr},scale={even(ww * w)}:{even(hh * h)}:force_original_aspect_ratio=decrease:{sc},unsharp=5:5:0.4:5:5:0.0,setsar=1[{lab}]")
+            elif hh:  # fixed rect: zoom to fill
                 g.append(f"[{il}]{cr},scale={even(ww * w)}:{even(hh * h)}:force_original_aspect_ratio=increase:{sc},crop={even(ww * w)}:{even(hh * h)},setsar=1{post}[{lab}]")
             elif shape == SQ:  # round cut-out, diameter = ww of the frame
                 d = even(ww * w)
@@ -125,6 +135,9 @@ def graph(layout, regions, w, h, fps, pct=None, swap=False, filler_idx=None, sc=
             if not own:
                 k += 1
         nxt = "base" if j == len(sl) - 1 else f"c{j + 1}"
-        g.append(f"[{cur}][{lab}]overlay={int(x * w)}:{int(y * h)}:format=auto[{nxt}]")
+        if shape == "fit":  # centre the (smaller) fitted picture inside its rect
+            g.append(f"[{cur}][{lab}]overlay=(main_w-overlay_w)/2:{int(y * h)}+({int(hh * h)}-overlay_h)/2:format=auto[{nxt}]")
+        else:
+            g.append(f"[{cur}][{lab}]overlay={int(x * w)}:{int(y * h)}:format=auto[{nxt}]")
         cur = nxt
     return ";".join(g)

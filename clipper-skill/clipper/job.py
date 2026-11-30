@@ -187,7 +187,7 @@ def _by_sentence(c, words, ops):
     """Chat edits in the editor's units: whole sentences (boundaries.shift_sentences). The audio edge check runs afterwards."""
     from . import boundaries as B
     p = B.shift_sentences(words, c["final_words"], end=ops.get("end_sentences") or 0, start=ops.get("start_sentences") or 0, complete=bool(ops.get("complete")))
-    grow = (p["final_end"] - p["final_start"]) - (c["final_end"] - c["final_start"])
+    grow = (p["final_end"] - p["final_start"]) - (c["final_end"] - c["final_start"]) if "final_end" in c and "final_start" in c else 0.0
     if ops.get("complete") and not (ops.get("end_sentences") or ops.get("start_sentences")) and grow > COMPLETE_MAX_GROW_S:
         c["issues"] = list(dict.fromkeys(list(c.get("issues", [])) + ["no_sentence_end_nearby"]))  # unpunctuated stream speech: "finish the sentence" would add minutes; keep the cut, say so
         return
