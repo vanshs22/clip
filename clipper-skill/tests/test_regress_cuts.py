@@ -1793,3 +1793,10 @@ def test_headline_flips_from_question_to_answer_at_the_payoff():
     assert hooks[0].split(",")[2] == "0:00:04.00"                                  # the question stays up until the answer replaces it
     clip = {"story": {"answer": "YES", "payoff": "p"}, "cues": [{"s": 2.0, "cause": True}, {"s": 5.0, "cause": True}]}
     assert R._answer(clip, 0.0, 9.0) == ("YES", 5.0, 9.0) and R._answer({"story": {}, "cues": []}, 0.0, 9.0) is None
+
+
+def test_render_cache_key_includes_the_story():
+    """The headline flip text comes from clip['story']; a changed answer must not reuse a stale render."""
+    import inspect
+    from clipper import render as R
+    assert '"cap_shift", "story"' in inspect.getsource(R.render_clip)

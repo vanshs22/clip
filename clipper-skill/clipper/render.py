@@ -21,7 +21,7 @@ ENC_ARGS = {
 }
 
 
-RENDER_REV = 11  # bump when caption/filter output changes: the cache key is built from inputs only, so a code fix alone left stale renders in place
+RENDER_REV = 12  # bump when caption/filter output changes: the cache key is built from inputs only, so a code fix alone left stale renders in place
 
 def _test_encode(enc):
     """A real 0.2 s test encode: an encoder that is merely listed (no GPU, wrong driver) fails here, not mid-render."""
@@ -435,7 +435,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
         sty = "none"
     sfile = opts.get("style_file")
     spec = {k: clip.get(k) for k in ("final_start", "final_end", "layout", "zoom", "zooms", "focus_x", "id", "broll", "music", "audio", "upscale", "interpolate",
-                                     "regions", "pct", "swap", "filler", "headline", "headline_full", "mask_caps", "cap_shift", "cold_open", "cold_flip", "skips", "av_lag", "hook_style", "nocaps_key", "cam_sr", "progress", "card", "sfx", "tight_key")}
+                                     "regions", "pct", "swap", "filler", "headline", "headline_full", "mask_caps", "cap_shift", "story", "cold_open", "cold_flip", "skips", "av_lag", "hook_style", "nocaps_key", "cam_sr", "progress", "card", "sfx", "tight_key")}
     spec.update(style=sty, cap=cap, emoji_v=1, render_rev=RENDER_REV, fps_cap=fps_cap(draft, opts), style_file=sha256_file(sfile) if sfile and Path(sfile).is_file() else None, draft=draft,
                 src=opts.get("src_fp"), logo=opts.get("logo"), fade=opts.get("fade"), platform=opts.get("platform"), cap_v=2, quality=opts.get("quality"), intro=opts.get("intro"), outro=opts.get("outro"),
                 reliable_spk=bool((spk or {}).get("reliable")))
