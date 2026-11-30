@@ -7,6 +7,7 @@ from . import judge as JG
 
 MIN_VIRALITY = 65
 UNJUDGED_CAP = 60
+CLAIM_PENALTY = 0.85  # x virality when story.proof == 'claimed'
 STORY_PENALTY = 0.8   # x virality for a judged clip whose judge gave no valid `story`
 
 
@@ -28,6 +29,9 @@ def score(c):
     if j and not c.get("story") and c.get("kind") != "event":  # a viewer must be able to retell it: hook, payoff, and ONE specific wow (judge `story`); loud nothing is not a story
         v *= STORY_PENALTY
         why.append("no story: no stated hook / payoff / wow a viewer could retell")
+    if j and (c.get("story") or {}).get("proof") == "claimed":  # the payoff is only SAID, the picture cannot prove it
+        v *= CLAIM_PENALTY
+        why.append("payoff is only claimed in words: the viewer cannot see it")
     if j and j.get("end_ok") is False and not c.get("judge_fixed_edges"):
         v *= 0.85
         why.append("ending judged unfinished")

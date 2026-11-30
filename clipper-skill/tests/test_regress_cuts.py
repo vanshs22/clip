@@ -1800,3 +1800,21 @@ def test_render_cache_key_includes_the_story():
     import inspect
     from clipper import render as R
     assert '"cap_shift", "story"' in inspect.getsource(R.render_clip)
+
+
+def test_dead_frame_detects_a_blank_card_not_a_busy_picture():
+    import numpy as np
+    from clipper import attention as A
+    rng = np.random.default_rng(1)
+    busy = rng.integers(0, 255, (128, 72)).astype("uint8")
+    card = np.full((128, 72), 40, dtype="uint8")
+    assert A.dead_frame(card) and not A.dead_frame(busy)
+
+
+def test_a_claimed_only_payoff_scores_below_a_visible_one():
+    from clipper import virality as V
+    base = {"judge": {"hook": 8, "payoff": 8, "emotion": 8, "value": 8, "shareability": 8, "end_ok": True, "standalone": True}, "evidence": 4.0, "boundary_quality": 1.0}
+    st = {"hook": "h", "payoff": "p", "wow": "a specific wow here", "payoff_t": 5.0}
+    vis = V.score({**base, "story": {**st, "proof": "visible"}})["virality"]
+    cla = V.score({**base, "story": {**st, "proof": "claimed"}})
+    assert cla["virality"] < vis and any("only claimed" in w for w in cla["why"])

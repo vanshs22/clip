@@ -164,6 +164,15 @@ def story_findings(c):
     return out
 
 
+def dead_frame(frame, rows=(0.34, 0.66), std_max=14.0):
+    """True when the middle band of a gray frame (where the picture sits in every layout) is near-uniform: a black/credits card, a frozen blank. Real finding: a clip ended on a dark empty
+    window with one caption word on it."""
+    import numpy as _np
+    h = frame.shape[0]
+    band = frame[int(rows[0] * h):max(int(rows[1] * h), int(rows[0] * h) + 1)]
+    return bool(_np.std(band) < std_max)
+
+
 def strip(path, dur, out_png, labels=None):
     """Contact strip: 0-3 s every 0.25 s, then every second. Each frame has its time and the clip's events printed under it. -> out_png or None."""
     from .util import ffmpeg
@@ -203,6 +212,9 @@ def review(path, dur, words=(), start=0.0, zooms=(), sfx=(), cues=(), headline_s
     res = analyse(dur, mot, loudness_per_second(path, dur), events_per_second(dur, words, start, zooms, sfx, cues, headline_s))
     n = max(1, int(np.ceil(dur)))
     mps = [float(mot[int(i * FPS):int((i + 1) * FPS)].mean()) if len(mot[int(i * FPS):int((i + 1) * FPS)]) else 0.0 for i in range(n)]
+    if len(fr) > 4 and dead_frame(fr[-2]):
+        res["findings"].append(("major", "dead_last_frame", max(0.0, dur - 0.3), "the clip ends on a blank / near-uniform frame (credits card, black): the viewer's last impression is nothing",
+                                "end before the cut to the card (trim to the scene cut), or hold the last good frame"))
     res["findings"] += cause_findings(reaction_bursts(words, start), mps, [c["s"] - start for c in cues if c.get("cause")], float(fr.mean()))
     ts = [i * 0.25 for i in range(13)] + [3 + i for i in range(1, int(max(0, dur - 3)))] + ([dur - 0.1] if dur > 3.2 else [])
     labels = {}
