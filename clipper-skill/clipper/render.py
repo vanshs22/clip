@@ -21,7 +21,7 @@ ENC_ARGS = {
 }
 
 
-RENDER_REV = 8  # bump when caption/filter output changes: the cache key is built from inputs only, so a code fix alone left stale renders in place
+RENDER_REV = 9  # bump when caption/filter output changes: the cache key is built from inputs only, so a code fix alone left stale renders in place
 
 def _test_encode(enc):
     """A real 0.2 s test encode: an encoder that is merely listed (no GPU, wrong driver) fails here, not mid-render."""
@@ -178,7 +178,7 @@ def vfilter(info, layout, fx, ass, zoom, w=W, h=H, zooms=(), sharp=False, split=
                 f"[p]crop=ih:ih:'(iw-ih)*clip((({other})-{sq / 2:.4f})/{max(1 - sq, 0.01):.4f},0,1)':0,scale={d}:{d}:{sc},setsar=1,format=yuva420p,"
                 f"geq=lum='p(X,Y)':cb='p(X,Y)':cr='p(X,Y)':a='if(lte(hypot(X-{d / 2},Y-{d / 2}),{d / 2}),255,0)'[pp];[mm][pp]overlay={int(w * .62)}:{int(h * .06)}:format=auto[base]")
     elif lay:
-        base = layouts.graph(layout, lay.get("regions"), w, h, info["fps"], lay.get("pct"), lay.get("swap"), lay.get("filler_idx"), sc, lay.get("cam_idx"), lay.get("cam_up"), lay.get("lift"), lay.get("zoom_ze"), lay.get("fit_wh"), lay.get("focus") or (0.5, 0.5))
+        base = layouts.graph(layout, lay.get("regions"), w, h, info["fps"], lay.get("pct"), lay.get("swap"), lay.get("filler_idx"), sc, lay.get("cam_idx"), lay.get("cam_up"), lay.get("lift"), lay.get("zoom_ze"), lay.get("fit_wh"), lay.get("focus") or (0.5, 0.5), lay.get("fit_src"))
     elif layout == "fit":
         base = (f"[0:v]split[a][b];[a]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=30:5[bg];"
                 f"[b]scale={w}:-2:{sc}[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2{z}[base]")
@@ -525,6 +525,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
             ar = (vinfo["width"] * (gbox[2] if gbox else 1)) / max(1.0, vinfo["height"] * (gbox[3] if gbox else 1))
             fw = min(W, layouts.WIN_H * H * ar)
             lay["zoom_ze"], lay["fit_wh"] = zoom_expr(1, zs), (fw, fw / ar)
+            lay["fit_src"] = (vinfo["width"] * (gbox[2] if gbox else 1), vinfo["height"] * (gbox[3] if gbox else 1))
             lay["focus"] = action_center(inp, next(q["s"] for q in clip["cues"] if q.get("cause")) - 0.15, 2.0, gbox, (clip.get("regions") or {}).get("cam"))
     cam_extra = 0
     if lay and (clip.get("regions") or {}).get("cam"):  # how much the webcam is enlarged: source pixels of the cam box vs the pixels it fills in the output

@@ -89,7 +89,7 @@ def slots(layout, pct=None, swap=False):
     return out
 
 
-def graph(layout, regions, w, h, fps, pct=None, swap=False, filler_idx=None, sc="flags=lanczos", cam_idx=None, cam_up=None, lift=None, zoom_ze=None, fit_wh=None, focus=(0.5, 0.5)):
+def graph(layout, regions, w, h, fps, pct=None, swap=False, filler_idx=None, sc="flags=lanczos", cam_idx=None, cam_up=None, lift=None, zoom_ze=None, fit_wh=None, focus=(0.5, 0.5), fit_src=None):
     """filter_complex fragment: [0:v] (+ [filler_idx:v]) -> [base]."""
     even = lambda v: max(2, int(round(v / 2)) * 2)
     sl = slots(layout, pct, swap and layout in SWAPPABLE)
@@ -125,11 +125,16 @@ def graph(layout, regions, w, h, fps, pct=None, swap=False, filler_idx=None, sc=
             elif hh and shape == "fit":
                 lift_f = f",eq=gamma={lift:.2f}" if lift and lift > 1.02 else ""  # the whole region inside the rect, nothing cropped, centred in it (one Lanczos scale, light sharpen)
                 zf = ""
-                if zoom_ze and fit_wh:  # punch-in on the action: scale the fitted picture up over time, crop back to its own size around the focus point
+                zpre = ""
+                if zoom_ze and fit_src:  # sharp path: zoom the SOURCE-resolution crop (it is larger than the window), then ONE downscale to the window
+                    sw, sh_ = even(fit_src[0]), even(fit_src[1])
+                    zpre = (f",scale=w='trunc({sw}*({zoom_ze})/2)*2':h='trunc({sh_}*({zoom_ze})/2)*2':eval=frame:flags=bicubic,"
+                            f"crop={sw}:{sh_}:x='(in_w-{sw})*{focus[0]:.3f}':y='(in_h-{sh_})*{focus[1]:.3f}'")
+                elif zoom_ze and fit_wh:  # punch-in on the action: scale the fitted picture up over time, crop back to its own size around the focus point
                     fw, fh = even(fit_wh[0]), even(fit_wh[1])
                     zf = (f",scale=w='trunc({fw}*({zoom_ze})/2)*2':h='trunc({fh}*({zoom_ze})/2)*2':eval=frame,"
                           f"crop={fw}:{fh}:x='(in_w-{fw})*{focus[0]:.3f}':y='(in_h-{fh})*{focus[1]:.3f}'")
-                g.append(f"[{il}]{cr},scale={even(ww * w)}:{even(hh * h)}:force_original_aspect_ratio=decrease:{sc},unsharp=5:5:0.4:5:5:0.0{lift_f}{zf},setsar=1[{lab}]")
+                g.append(f"[{il}]{cr}{zpre},scale={even(ww * w)}:{even(hh * h)}:force_original_aspect_ratio=decrease:{sc},unsharp=5:5:0.4:5:5:0.0{lift_f}{zf},setsar=1[{lab}]")
             elif hh:  # fixed rect: zoom to fill
                 g.append(f"[{il}]{cr},scale={even(ww * w)}:{even(hh * h)}:force_original_aspect_ratio=increase:{sc},crop={even(ww * w)}:{even(hh * h)},setsar=1{post}[{lab}]")
             elif shape == SQ:  # round cut-out, diameter = ww of the frame

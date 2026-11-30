@@ -1609,8 +1609,8 @@ def test_cause_edits_open_on_the_cause_cut_the_silence_and_name_the_event():
     words = [{"w": "oh", "s": 9.0, "e": 9.2}, {"w": "no", "s": 9.3, "e": 9.5}, {"w": "way", "s": 9.6, "e": 9.9}, {"w": "wow", "s": 12.0, "e": 12.3}]
     clip = {"final_start": 0.0, "final_end": 20.0, "hook_text": "STOP THE CAR!!", "cause": {"what": "helicopter blows up the car", "t": 5.0}}
     r = D.cause_edits(clip, words)
-    assert r["ops"]["start_shift"] == 4.0                       # silent lead-in trimmed: opens 1 s before the cause
-    assert r["ops"]["skip"].split("-")[0] == "1.5" and float(r["ops"]["skip"].split("-")[1]) > 3.0   # 5.5 s - 4 s = 1.5 ... first word at 9.0 - 0.4 - 4 = 4.6
+    assert r["ops"]["start_shift"] == 4.7                       # silent lead-in trimmed: opens 0.3 s before the cause
+    assert r["ops"]["skip"].split("-")[0] == "0.8" and float(r["ops"]["skip"].split("-")[1]) > 3.0   # cause at 0.3 s into the new clip, +0.5 s kept = 0.8; first word 9.0 - 0.4 - 4.7 = 3.9
     assert "HELICOPTER" in r["ops"]["hook"] and r["cue"]["text"].startswith("*HELICOPTER")
     spoken_early = [{"w": w_, "s": 0.5 + k * 0.5, "e": 0.8 + k * 0.5} for k, w_ in enumerate("wait this is the part".split())] + words   # real speech before the cause: never trimmed
     assert "start_shift" not in D.cause_edits(clip, spoken_early)["ops"]
@@ -1679,3 +1679,11 @@ def test_cue_pill_offset_is_a_parameter_so_window_cam_keeps_it_in_the_clear_band
     from clipper import captions as C
     assert "cue_dy" in inspect.signature(C.build).parameters
     assert "{seam - y_offset + cue_dy}" in inspect.getsource(C.build)
+
+
+def test_window_zoom_runs_on_the_source_crop_before_the_single_downscale():
+    from clipper import layouts as L, render as R
+    zs = [{"t": 1.0, "dur": 2.0, "amt": 1.6, "ramp": 0.35}]
+    g = L.graph("window_cam", {"cam": [0, 0, .3, .3], "game": [0, .056, 1, .888]}, 1080, 1920, 30, zoom_ze=R.zoom_expr(1, zs), fit_wh=(1080, 540), focus=(.7, .5), fit_src=(1920, 959))
+    seg = [x for x in g.split(";") if "eval=frame" in x][0]
+    assert seg.index("eval=frame") < seg.index("force_original_aspect_ratio=decrease")   # zoom first at source size, then the one fit scale

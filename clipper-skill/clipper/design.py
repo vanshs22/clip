@@ -141,9 +141,12 @@ def auto_cues(clip, words, signals=None):
     return out[:CUE_MAX]
 
 
+OPEN_BEFORE_CAUSE = 0.3   # the clip opens this long before the cause becomes visible: frame 0 should be the flash, not a dark pre-event shot (critic: 'murky first 3 s')
+
+
 def cause_edits(clip, words):
     """Editor rule: CAUSE BEFORE REACTION. clip['cause'] = {"what", "t"} (the judge's event and the source second it becomes visible). -> {"ops": {...edit ops...}, "cue": {...} | None, "why": [..]}.
-    - trim a SILENT lead-in so the clip opens within 1 s of the cause (never cut speech);
+    - trim a SILENT lead-in so the clip opens OPEN_BEFORE_CAUSE (0.3 s) before the cause (never cut speech);
     - cut the silence between the cause and the first spoken reaction when it is longer than 1.2 s (keep 0.5 s of the event, 0.4 s before the word);
     - name the event in the headline unless the judge's headline already does, and mark it with a stage-direction pill at the cause second."""
     cz = clip.get("cause")
@@ -154,9 +157,9 @@ def cause_edits(clip, words):
     if not (s <= t <= e - 2.0):
         return {"ops": {}, "cue": None, "why": [f"cause at {t:.1f}s is outside the clip: ignored"]}
     spoken = [w for w in words if s - 0.01 <= w["s"] < e - 0.05]
-    lead = [w for w in spoken if w["s"] < t - 1.0]
-    if t - s > 1.5 and len(lead) <= 2:  # a stray fragment of the previous scene (<= 2 words) does not block opening on the cause
-        ops["start_shift"] = round(t - 1.0 - s, 2)
+    lead = [w for w in spoken if w["s"] < t - OPEN_BEFORE_CAUSE]
+    if t - s > OPEN_BEFORE_CAUSE + 0.4 and len(lead) <= 2:  # a stray fragment of the previous scene (<= 2 words) does not block opening on the cause
+        ops["start_shift"] = round(t - OPEN_BEFORE_CAUSE - s, 2)
         why.append(f"opens on the cause: {ops['start_shift']:.1f}s of silent lead-in trimmed")
         s += ops["start_shift"]
     first = next((w for w in spoken if w["s"] >= t), None)

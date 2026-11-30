@@ -34,7 +34,7 @@ RUBRIC = {
     "title": "<=100 chars, plain description of the moment (used for the file name and metadata).",
     "hook_alt": "<=60 chars, optional: a DIFFERENT first-3-seconds headline for an A/B variant (`clipper variants JOB N --headline ...`).",
     "hook_text": "<=60 chars, a punchy on-screen headline for the first 3 seconds, in the clip's own language. Optional.",
-    "cause": "{\"what\": <=40 chars, the EVENT the viewer must SEE for any exclamation to make sense (e.g. \"helicopter blows up the car\"), \"t\": seconds from this candidate's start where it becomes visible}. Optional for talk; REQUIRED for reaction clips (hook_type reaction/action): a reaction without a visible cause scores low and is rejected by the cause_visible critic. hook_text must NAME this event, not only the emotion.",
+    "cause": "{\"what\": <=40 chars, the EVENT the viewer must SEE for any exclamation to make sense (e.g. \"helicopter blows up the car\"), \"t\": seconds from this candidate's start where it becomes visible}. It is what the FIRST exclamation reacts to (the shot the first \"no way\" sits over), not the biggest event in the clip. Optional for talk; REQUIRED for reaction clips (hook_type reaction/action): a reaction without a visible cause scores low and is rejected by the cause_visible critic. hook_text must NAME this event, not only the emotion.",
     "reason": "<=200 chars: why this ranks where it does, citing evidence (words, chat, audio).",
     "flags": "any of: " + ", ".join(FLAGS),
     "start_word / end_word": "optional word indices from THIS candidate's window if the clip should start later/end earlier/later; boundaries are re-snapped to complete sentences.",
