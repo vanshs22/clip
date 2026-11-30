@@ -1672,3 +1672,10 @@ def test_design_validate_keeps_the_cause_flag_on_a_cue():
     from clipper import design as D
     clean, errs = D.validate({"cues": [{"s": 3.0, "e": 4.8, "text": "*WALL EXPLODES*", "cause": True}, {"s": 9.0, "text": "*LAUGHS*"}]}, 20.0)
     assert clean["cues"][0].get("cause") is True and "cause" not in clean["cues"][1]
+
+
+def test_cue_pill_offset_is_a_parameter_so_window_cam_keeps_it_in_the_clear_band():
+    import inspect
+    from clipper import captions as C
+    assert "cue_dy" in inspect.signature(C.build).parameters
+    assert "{seam - y_offset + cue_dy}" in inspect.getsource(C.build)

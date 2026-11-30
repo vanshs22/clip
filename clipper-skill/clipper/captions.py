@@ -330,7 +330,7 @@ def card_lines(text, height):
     return lines, 40
 
 
-def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=None, speaker_at=None, hook=None, progress=None, cap=None, card=None, safe=None, hook_y=None, hook_dur=3.0, seam_y=None, cues=None, hook_style=None):
+def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=None, speaker_at=None, hook=None, progress=None, cap=None, card=None, safe=None, hook_y=None, hook_dur=3.0, cue_dy=-210, seam_y=None, cues=None, hook_style=None):
     """words: only the clip's words (absolute times; "i" = transcript index if known). start: clip start in source time. speaker_at(t) -> speaker index or None.
     hook: headline text shown in a box at the top for the first 3 s. progress: clip duration in s -> a thin bar along the bottom that fills over the clip.
     cap: the clip's caption dict (emphasis/emoji flags and the model's edits)."""
@@ -403,7 +403,7 @@ def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=Non
         a, b = max(0.0, cu["s"] - start), max(0.0, cu["e"] - start)
         if b > a:
             txt = _clean(str(cu["text"]))
-            lines.append(f"Dialogue: 3,{_t(a)},{_t(b)},Cue,,0,0,0,,{{\\an5\\pos({W // 2},{seam - y_offset - 210})\\fad(80,120)\\fscx80\\fscy80\\t(0,120,\\fscx100\\fscy100)}}{txt}")
+            lines.append(f"Dialogue: 3,{_t(a)},{_t(b)},Cue,,0,0,0,,{{\\an5\\pos({W // 2},{seam - y_offset + cue_dy})\\fad(80,120)\\fscx80\\fscy80\\t(0,120,\\fscx100\\fscy100)}}{txt}")
     if card:  # story-card layout: a white rounded card in the top strip, the text in it (whole clip, under the captions)
         text, y1, dur_c = card
         cl, csz = card_lines(text, y1 - 150)
