@@ -1528,3 +1528,16 @@ def test_judge_end_fix_cannot_balloon_a_clip_through_a_runaway_sentence():
     assert judge.JUDGE_FIX_MAX_GROW_S <= 30
     src = open(judge.__file__).read()
     assert "old_len + JUDGE_FIX_MAX_GROW_S" in src
+
+
+def test_mask_leaves_mild_words_and_caption_shift_is_carried():
+    from clipper import captions as C, job as J, render as R
+    assert C.mask("damn") == "damn" and C.mask("shit") == "s***"
+    assert "cap_shift" in J.CARRY
+    assert "cap_shift" in open(R.__file__).read()
+
+
+def test_auto_style_does_not_give_thin_cleanpro_to_loud_stream_stories():
+    from clipper import captions as C
+    assert C.auto_style("irl", {"judge": {"hook_type": "story", "emotion": 5}}) == "kinetic"
+    assert C.auto_style("podcast", {"judge": {"hook_type": "story"}}) == "cleanpro"

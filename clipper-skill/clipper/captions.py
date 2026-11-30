@@ -159,8 +159,8 @@ def auto_style(profile, clip=None, speakers_reliable=False):
         return "comic" if emo >= 7 else "seam"
     if ht in ("statistic", "bold_claim", "contrast"):
         return "highlighter"
-    if ht == "story":
-        return "cleanpro"
+    if ht == "story":  # thin, outline-free captions are for quiet talk; on a loud stream clip they vanish into the picture (real run: IRL/gaming 'story' got cleanpro)
+        return "cleanpro" if profile in ("podcast", "interview", "talk", "education") else "kinetic"
     if profile in ("podcast", "interview") and speakers_reliable:
         return "chat"
     return "kinetic"
@@ -432,7 +432,7 @@ def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=Non
     return "\n".join(lines) + "\n"
 
 
-BLEEP = {"fuck", "fucking", "fucked", "fucker", "motherfucker", "shit", "shitty", "bitch", "bitches", "ass", "asshole", "dick", "pussy", "cunt", "bastard", "damn", "nigga", "niggas", "nigger", "faggot", "fag", "retard", "whore", "slut"}
+BLEEP = {"fuck", "fucking", "fucked", "fucker", "motherfucker", "shit", "shitty", "bitch", "bitches", "asshole", "dick", "pussy", "cunt", "bastard", "nigga", "niggas", "nigger", "faggot", "fag", "retard", "whore", "slut"}
 
 
 def mask(word):

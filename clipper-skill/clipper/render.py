@@ -389,7 +389,7 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
         sty = "none"
     sfile = opts.get("style_file")
     spec = {k: clip.get(k) for k in ("final_start", "final_end", "layout", "zoom", "zooms", "focus_x", "id", "broll", "music", "audio", "upscale", "interpolate",
-                                     "regions", "pct", "swap", "filler", "headline", "headline_full", "mask_caps", "cold_open", "cold_flip", "skips", "av_lag", "hook_style", "nocaps_key", "cam_sr", "progress", "card", "sfx", "tight_key")}
+                                     "regions", "pct", "swap", "filler", "headline", "headline_full", "mask_caps", "cap_shift", "cold_open", "cold_flip", "skips", "av_lag", "hook_style", "nocaps_key", "cam_sr", "progress", "card", "sfx", "tight_key")}
     spec.update(style=sty, cap=cap, emoji_v=1, render_rev=RENDER_REV, fps_cap=fps_cap(draft, opts), style_file=sha256_file(sfile) if sfile and Path(sfile).is_file() else None, draft=draft,
                 src=opts.get("src_fp"), logo=opts.get("logo"), fade=opts.get("fade"), platform=opts.get("platform"), cap_v=2, quality=opts.get("quality"), intro=opts.get("intro"), outro=opts.get("outro"),
                 reliable_spk=bool((spk or {}).get("reliable")))
@@ -414,7 +414,8 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
             lay = {"regions": clip.get("regions"), "pct": clip.get("pct"), "swap": clip.get("swap")}
             if layout in layouts.CARD:
                 card = (text, int(layouts.band(layout, clip.get("pct")) * H), dur)
-    cw = [dict(w, i=i) for i, w in enumerate(words) if s - 0.01 <= w["s"] < e - 0.05 and not w.get("nocap")]  # by START: a word that begins after the cut is not in the clip
+    sh = float(clip.get("cap_shift") or 0.0)  # measured constant caption lag from `verify --apply` (seconds added to the CAPTION times only; cuts and audio keep their own clock)
+    cw = [dict(w, i=i, s=round(w["s"] + sh, 3), e=round(w["e"] + sh, 3)) if sh else dict(w, i=i) for i, w in enumerate(words) if s - 0.01 <= w["s"] < e - 0.05 and not w.get("nocap")]  # by START: a word that begins after the cut is not in the clip
     try:  # the caption words on THIS render's clock (after jump cuts, skips and cold open): what `clipper verify` compares with the audio of the finished file
         (out_dir / f"clip_{clip['id']:02d}.words.json").write_text(json.dumps([{"w": w["w"], "s": round(w["s"] - s, 3), "e": round(w["e"] - s, 3)} for w in cw if sty != "none"], ensure_ascii=False))
     except OSError:

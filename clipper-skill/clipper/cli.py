@@ -430,6 +430,12 @@ def cmd_verify(a):
     cw = json.loads(words_f.read_text()) if words_f.exists() else []
     lang = (jload(j.p("source.json")) or {}).get("captions_lang") or None
     out = {"clip": a.clip, "captions": V.verify_caption_timing(f, cw, a.model, lang, j.p("cache", "verify")) if cw else {"assessable": False, "why": "no caption words (captions off)"}}
+    cr = out["captions"]
+    if cr.get("assessable") and cr["matched"] >= 20 and abs(cr["median"]) >= 0.15 and cr["late_share"] <= 0.3:  # a CONSTANT offset: correctable; scattered offsets are not
+        cr["suggest_cap_shift"] = round((c.get("cap_shift") or 0.0) + cr["median"], 3)
+        if a.apply:
+            J.edit_clip(j, a.clip, {"cap_shift": cr["suggest_cap_shift"]})
+            cr["applied"] = True
     cam = ((c.get("regions") or {}).get("cam"))
     src = jload(j.p("source.json"))
     if cam and src.get("info", {}).get("width"):
