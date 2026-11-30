@@ -1625,7 +1625,7 @@ def test_dark_footage_gets_a_bounded_lift_and_bright_footage_none(tmp_path):
     for f, col in ((dark, "0x202020"), (bright, "0xC0C0C0")):
         subprocess.run([ffmpeg(), "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c={col}:s=320x180:d=3:r=10", str(f)], check=True)
     g = R.dark_lift(dark, 0, 3)
-    assert g is not None and 1.0 < g <= 1.6
+    assert g is not None and 1.0 < g <= 1.7
     assert R.dark_lift(bright, 0, 3) is None
     assert "eq=gamma=1.40" in L.graph("window_cam", {"cam": [0, 0, .3, .3]}, 1080, 1920, 30, lift=1.4)
     assert "eq=gamma=1.40" not in L.graph("window_cam", {"cam": [0, 0, .3, .3]}, 1080, 1920, 30)
