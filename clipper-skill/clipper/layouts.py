@@ -70,7 +70,7 @@ def slots(layout, pct=None, swap=False):
         return [("game", (0, 0, 1, 1), "rect"), ("cam", (.60, .06, .34, 0), shape)]
     if layout == "window_cam":
         # top band: headline + round cam; middle: the game picture at full width (nothing cropped); bottom band: captions (see render.caption_y)
-        return [("game", (0, 0, 1, 1), "blur"), ("game", (0, WIN_Y, 1, WIN_H), "fit"), ("cam", (.33, .135, .34, 0), SQ)]
+        return [("game", (0, 0, 1, 1), "blur"), ("game", (0, WIN_Y, 1, WIN_H), "fit"), ("cam", (.345, .15, .31, 0), SQ)]
     if layout == "dual_facecam":
         return [("game", (0, 0, 1, 1), "rect"), ("cam", (.10, .06, .30, 0), SQ), ("cam2", (.60, .06, .30, 0), SQ)]
     if layout == "fullscreen":
