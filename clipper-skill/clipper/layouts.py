@@ -49,8 +49,8 @@ def recommend(profile, aspect, speakers=None):
     if aspect <= 9 / 16 + 0.01:
         return [{"layout": "fill", "why": "the source is already vertical", "needs": []}]
     if profile in ("gaming", "sports", "irl"):
-        return [{"layout": "split", "why": "streamer face big on top (about 40%), game below, captions on the seam: the layout of 10 of 13 winning GTA Shorts; the reaction is the content", "needs": ["cam"]},
-                {"layout": "window_cam", "why": "whole game picture stays visible as a window over a blurred backdrop, small round webcam above, captions below it (nothing cropped, but the face is small)", "needs": ["cam"]},
+        return [{"layout": "window_cam", "why": "DEFAULT: blurred backdrop top and bottom, whole game as a window in the middle, round streamer cam above it, captions in the band below the game (nothing cropped, nothing covered)", "needs": ["cam"]},
+                {"layout": "split", "why": "streamer face big on top (about 40%), game below, captions on the seam: the layout of 10 of 13 winning GTA Shorts; the reaction is the content", "needs": ["cam"]},
                 {"layout": "circle_facecam", "why": "keep the whole game visible with a small round webcam", "needs": ["cam"]},
                 {"layout": "fit", "why": "no webcam: whole frame over a blurred backdrop", "needs": []}]
     if speakers and speakers >= 2:
@@ -70,7 +70,7 @@ def slots(layout, pct=None, swap=False):
         return [("game", (0, 0, 1, 1), "rect"), ("cam", (.60, .06, .34, 0), shape)]
     if layout == "window_cam":
         # top band: headline + round cam; middle: the game picture at full width (nothing cropped); bottom band: captions (see render.caption_y)
-        return [("game", (0, 0, 1, 1), "blur"), ("game", (0, WIN_Y, 1, WIN_H), "fit"), ("cam", (.355, .17, .29, 0), SQ)]
+        return [("game", (0, 0, 1, 1), "blur"), ("game", (0, WIN_Y, 1, WIN_H), "fit"), ("cam", (.345, .16, .31, 0), SQ)]
     if layout == "dual_facecam":
         return [("game", (0, 0, 1, 1), "rect"), ("cam", (.10, .06, .30, 0), SQ), ("cam2", (.60, .06, .30, 0), SQ)]
     if layout == "fullscreen":

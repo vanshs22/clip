@@ -21,7 +21,7 @@ ENC_ARGS = {
 }
 
 
-RENDER_REV = 12  # bump when caption/filter output changes: the cache key is built from inputs only, so a code fix alone left stale renders in place
+RENDER_REV = 13  # bump when caption/filter output changes: the cache key is built from inputs only, so a code fix alone left stale renders in place
 
 def _test_encode(enc):
     """A real 0.2 s test encode: an encoder that is merely listed (no GPU, wrong driver) fails here, not mid-render."""
@@ -529,12 +529,14 @@ def render_clip(src, clip, out_dir, words, info, draft=False, force=False, cuts=
         gbox = (clip.get("regions") or {}).get("game")
         lay["lift"] = dark_lift(inp, ss, dur, gbox)
         zs = [{"t": round(q["s"] - s - 0.15, 2), "dur": 2.0, "amt": 1.6, "ramp": 0.35} for q in clip.get("cues") or [] if q.get("cause") and 0.2 < q["s"] - s < dur - 1.0]
+        zs += [{"t": round(float(z["t"]) - 0.1, 2), "dur": float(z.get("dur", 1.5)), "amt": min(float(z.get("amt", 1.2)), 1.3), "ramp": float(z.get("ramp", 0.2))} for z in clip.get("zooms") or [] if 0.2 < float(z["t"]) < dur - 1.0 and all(abs(float(z["t"]) - 0.1 - q["t"]) >= 3.0 for q in zs)]   # highlight-phrase punches (gta-clipper: max 2, >= 3 s apart) zoom the game window too
+        zs.sort(key=lambda q: q["t"])
         if zs:  # editor rule: show the cause, then the reaction: a punch-in on the action at the cause second
             ar = (vinfo["width"] * (gbox[2] if gbox else 1)) / max(1.0, vinfo["height"] * (gbox[3] if gbox else 1))
             fw = min(W, layouts.WIN_H * H * ar)
             lay["zoom_ze"], lay["fit_wh"] = zoom_expr(1, zs), (fw, fw / ar)
             lay["fit_src"] = (vinfo["width"] * (gbox[2] if gbox else 1), vinfo["height"] * (gbox[3] if gbox else 1))
-            lay["focus"] = action_center(inp, next(q["s"] for q in clip["cues"] if q.get("cause")) - 0.15, 2.0, gbox, (clip.get("regions") or {}).get("cam"))
+            lay["focus"] = action_center(inp, next((q["s"] for q in clip["cues"] if q.get("cause")), s + zs[0]["t"] + 0.1) - 0.15, 2.0, gbox, (clip.get("regions") or {}).get("cam"))
     cam_extra = 0
     if lay and (clip.get("regions") or {}).get("cam"):  # how much the webcam is enlarged: source pixels of the cam box vs the pixels it fills in the output
         slot = next((sl for sl in layouts.slots(layout, clip.get("pct"), bool(clip.get("swap"))) if sl[0] == "cam"), None)

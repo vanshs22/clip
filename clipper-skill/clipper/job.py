@@ -217,6 +217,28 @@ def add_variant(j, cid, headline, style=None):
     return v
 
 
+def trial_headlines(c):
+    """claude-editing-skills trial reel: the SAME clip with 3 different promises (not 3 fonts): the claim, the question/post-headline, the number or answer. -> up to 3 distinct headlines."""
+    st = c.get("story") or {}
+    raw = [c.get("hook_text") or c.get("headline"), st.get("hook") or c.get("hook_alt") or c.get("title"), st.get("answer") or st.get("label") or st.get("payoff")]
+    out = []
+    for h in raw:
+        h = " ".join(str(h or "").split()[:8]).strip()
+        if h and h.lower() not in [o.lower() for o in out]:
+            out.append(h)
+    return out
+
+
+def add_trial(j, cid):
+    """3 variants (one headline + caption style each) of one moment: post all the same day, keep the best 3-second hold. -> list of new clips (the first headline stays on the original)."""
+    plan = jload(j.p("plan.json"))
+    c = next((c for c in plan["clips"] if c["id"] == cid), None)
+    if c is None:
+        raise SystemExit(f"no such clip {cid}")
+    hs = trial_headlines(c)
+    return [add_variant(j, cid, h, VARIANT_STYLES[k % len(VARIANT_STYLES)]) for k, h in enumerate(hs[1:], 1)]
+
+
 def split_clip(j, cid, at=None):
     """Part 1 / Part 2: cut a long clip (>= 40 s) at the sentence end nearest `at` seconds (clip-relative; default: the middle), preferring a real pause, so part 1 ends on
     a beat and part 2 starts on a thought. The original is dropped; the two parts are normal clips titled "(1/2)" and "(2/2)". -> (part1, part2)."""

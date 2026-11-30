@@ -775,6 +775,12 @@ def cmd_retranscribe(a):
 def cmd_variants(a):
     """A/B version of a clip: a different hook headline and caption look (the judge's `hook_alt`, or --headline)."""
     j = get(a)
+    if a.trial:
+        vs = J.add_trial(j, a.clip)
+        print(f"trial reel: {len(vs)} variants of clip {a.clip}: " + "; ".join(f"{v['id']}={v['headline']!r}" for v in vs) + f" -> clipper render {j.id}; post all same day, keep the best 3-s hold")
+        return
+    if not a.headline:
+        raise SystemExit("give --headline or --trial")
     v = J.add_variant(j, a.clip, a.headline, a.style)
     print(f"clip {v['id']} = variant of {a.clip}: headline {v['headline']!r}, captions {v['caption']['style']} -> clipper render {j.id}")
 
@@ -1180,7 +1186,7 @@ def main(argv=None):
     s = sp.add_parser("retranscribe", help="second pass with a stronger Whisper model on ONE clip's window (unreliable transcript, wrong names)")
     s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--model", default="medium", help="light|balanced|quality|<whisper model id>"), s.add_argument("--language", help="force the language (e.g. hi)"), s.add_argument("--whisper-text", action="store_true", help="use Whisper's own words instead of keeping the caption spelling"), s.set_defaults(f=cmd_retranscribe)
     s = sp.add_parser("variants", help="A/B version of a clip: different hook headline + caption look")
-    s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--headline", required=True), s.add_argument("--style"), s.set_defaults(f=cmd_variants)
+    s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--headline"), s.add_argument("--style"), s.add_argument("--trial", action="store_true", help="3 hook variants of the clip (claim / question / answer)"), s.set_defaults(f=cmd_variants)
     s = sp.add_parser("split", help="Part 1 / Part 2: split a long clip at the sentence end nearest --at seconds (default: middle)")
     s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--at", type=float), s.set_defaults(f=cmd_split)
     s = sp.add_parser("reel", help="highlight reel from the top rendered clips (best ~10 s of each)")

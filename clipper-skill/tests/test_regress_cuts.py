@@ -1562,7 +1562,7 @@ def test_window_cam_layout_graph_and_caption_band():
     from clipper import layouts as L
     g = L.graph("window_cam", {"cam": [0, 0, .29, .29], "game": [0, .056, 1, .888]}, 1080, 1920, 30)
     assert "boxblur" in g and "force_original_aspect_ratio=decrease" in g and "(main_w-overlay_w)/2" in g and g.count("overlay=") == 3
-    assert L.recommend("irl", 16 / 9)[0]["layout"] == "split" and L.recommend("irl", 16 / 9)[1]["layout"] == "window_cam"
+    assert L.recommend("irl", 16 / 9)[0]["layout"] == "window_cam" and L.recommend("irl", 16 / 9)[1]["layout"] == "split"
     assert "window_cam" in open(__import__("clipper.render", fromlist=["x"]).__file__).read()
 
 
@@ -1829,3 +1829,15 @@ def test_story_keeps_reference_min_length_and_short_is_major():
     start = clip["final_start"] + ops.get("start_shift", 0)
     end = clip["final_end"] + ops.get("end_shift", 0)
     assert end - start >= D.STORY_MIN_S - 0.5
+
+
+def test_highlight_punches_hook_rules_and_trial():
+    from clipper import design as D, job as J
+    ws = [{"w": w, "s": 100 + i * .5, "e": 100.4 + i * .5} for i, w in enumerate("so we go in and wait what no way bro wait what is that bro".split())]
+    clip = {"final_start": 100.0, "final_end": 112.0, "story": {"payoff_t": 108.0}}
+    ps = D.highlight_punches(clip, ws)
+    assert 1 <= len(ps) <= D.PUNCH_MAX and all(b["t"] - a["t"] >= D.PUNCH_GAP for a, b in zip(ps, ps[1:])) and all(p["amt"] == 1.2 for p in ps)
+    assert D.hook_issues("so we go in and now", ws)[0].startswith("hook repeats")
+    assert any("words" in i for i in D.hook_issues("one two three four five six seven eight nine", ws))
+    hs = J.trial_headlines({"hook_text": "Did she escape?", "story": {"hook": "Did she get away from the cops", "answer": "YES she escaped"}})
+    assert len(hs) == 3 and len(set(hs)) == 3

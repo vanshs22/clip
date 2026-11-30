@@ -233,6 +233,43 @@ def story_edits(clip, words):
     return {"ops": ops, "cue": cue, "why": why}
 
 
+PUNCH_MAX, PUNCH_GAP, PUNCH_DUR, PUNCH_AMT = 2, 3.0, 1.5, 1.2   # gta-clipper: max 2 per clip, >= 3 s apart, 1.5 s, gameplay zoom 1.2
+
+
+def highlight_punches(clip, words):
+    """gta-clipper rule: punch in on the FIRST occurrence of a highlight phrase (the streamer's surprise word, the story payoff); max PUNCH_MAX, >= PUNCH_GAP apart.
+    -> [{"t": clip-relative s, "kind": "zoom", "amt", "dur", "ramp"}]"""
+    s, e = clip["final_start"], clip["final_end"]
+    seen, cands = set(), []
+    st = clip.get("story") or {}
+    if st.get("payoff_t") is not None and s + 1.0 <= float(st["payoff_t"]) <= e - 1.0:
+        cands.append((0, float(st["payoff_t"]) - s))
+    for w in words:
+        if not (s + FIRST_FREE <= w["s"] <= e - 1.5):
+            continue
+        k = re.sub(r"\W+", "", w["w"].lower())
+        if k and k not in seen and SURPRISE.search(w["w"]):
+            seen.add(k)
+            cands.append((1, w["s"] - s))
+    out = []
+    for _, t in sorted(cands):
+        if len(out) < PUNCH_MAX and all(abs(t - o["t"]) >= PUNCH_GAP for o in out):
+            out.append({"t": round(t, 2), "kind": "zoom", "amt": PUNCH_AMT, "dur": PUNCH_DUR, "ramp": 0.2})
+    return sorted(out, key=lambda z: z["t"])
+
+
+def hook_issues(text, words, n=8):
+    """claude-shorts/gta-clipper hook rules: <= n words, and it must not repeat the first spoken words (the viewer reads what they are about to hear)."""
+    hw = re.findall(r"\w+", str(text or "").lower())
+    sp = [re.sub(r"\W+", "", w["w"].lower()) for w in words[:3]]
+    out = []
+    if len(hw) > n:
+        out.append(f"hook is {len(hw)} words (max {n})")
+    if len(hw) >= 3 and len(sp) >= 3 and hw[:3] == sp[:3]:
+        out.append("hook repeats the first spoken words")
+    return out
+
+
 def propose(clip, words, profile="", cuts=(), cat=None, music_ok=True, trend=(), music_title=None, signals=None):
     """-> the design dict (zooms, sfx, tighten, music, why). `words`: the full transcript; `cuts`: source scene cuts (not used for placement here, the renderer drops zooms near a cut)."""
     s, e = clip["final_start"], clip["final_end"]
@@ -253,6 +290,10 @@ def propose(clip, words, profile="", cuts=(), cat=None, music_ok=True, trend=(),
         if gap >= 0.5 and t >= FIRST_FREE and all(abs(t - z["t"]) >= MIN_GAP for z in zooms) and len(zooms) < min(MAX_EVENTS, max(1, int(d / 10))) and d - t >= 2.0:
             zooms.append(_zoom("zoom", t))
             why.append(f"zoom at {t:.1f}s: new thought after a {gap:.1f}s pause")
+    for z in highlight_punches(clip, words):   # highlight phrases win over generic emphasis zooms that sit within PUNCH_GAP
+        zooms = [q for q in zooms if abs(q["t"] - z["t"]) >= PUNCH_GAP]
+        zooms.append(z)
+        why.append(f"punch-in at {z['t']:.1f}s on the highlight phrase (x{z['amt']}, {z['dur']}s)")
     zooms.sort(key=lambda z: z["t"])
     # 3) pattern interrupts: a short-attention viewer needs a change every few seconds; fill any long still stretch with a gentle punch-in (never a hard cut into the talk)
     for _ in range(MAX_EVENTS + 2 - len(zooms)):
@@ -276,6 +317,8 @@ def propose(clip, words, profile="", cuts=(), cat=None, music_ok=True, trend=(),
         why.append(f"music: '{m['title']}' ({'/'.join(m['mood'])}, {m['license']})" + (" PLACEHOLDER bed: add real tracks with `clipper music add`" if m.get("placeholder") else ""))
     elif music_ok:
         why.append("no music: library is empty (`clipper music beds` makes placeholders, `clipper music add` adds real tracks)")
+    for iss in hook_issues(clip.get("headline") or clip.get("hook_text"), cw):
+        why.append("hook: " + iss)
     cues = auto_cues(clip, words, signals)
     if cues:
         why.append("stage directions: " + ", ".join(f"{c['text']} at {c['s'] - s:.1f}s" for c in cues))
