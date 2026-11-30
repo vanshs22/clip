@@ -18,7 +18,7 @@ SURPRISE = re.compile(r"(\bwait\b|\bwhat\b|\bno way\b|\bomg\b|\bbro\b|\bhold on\
 COLD_MIN, COLD_MAX, COLD_AFTER = 1.2, 3.8, 6.0   # teaser length bounds (s); the peak must sit at least COLD_AFTER into the clip or the opening already is the payoff
 
 
-def cold_open_range(clip, words, peak=None, cuts=(), motion=None):
+def _cold_open_range(clip, words, peak=None, cuts=(), motion=None):
     """The beat to show FIRST (cold open: payoff, then rewind): -> {"a", "b"} source seconds on word boundaries, COLD_MIN..COLD_MAX long, or None when the clip
     already opens on its peak or has no usable peak. Prefers the sentence that holds the peak; otherwise the words around it."""
     s, e = clip["final_start"], clip["final_end"]
@@ -101,6 +101,16 @@ CUE_OCR = {"wasted": "*WASTED*", "busted": "*BUSTED*", "mission passed": "*MISSI
 LAUGH_TOK = re.compile(r"^(ha(ha)+h?|ha ha|hehe+|hihi+|lol|lmao|हा(हा)+|हाहा+|हीही+)[.!?]*$", re.I)
 SCREAM_TOK = re.compile(r"^(a{3,}h*|aa+h+|ahh+|ऐ{2,}|आ{3,}|अरे{2,}|nooo+|नहीं{2,})[.!?]*$", re.I)
 CUE_MIN_GAP, CUE_MAX = 3.0, 3
+
+
+def cold_open_range(clip, words, peak=None, cuts=(), motion=None):
+    """_cold_open_range, with the teaser clamped INSIDE the clip: the picker could return a range ending a fraction of a second after the clip's own end (real run), and the
+    renderer then silently dropped the teaser. A range shorter than COLD_MIN after the clamp is no teaser."""
+    r = _cold_open_range(clip, words, peak, cuts, motion)
+    if not r:
+        return r
+    b = min(r["b"], round(clip["final_end"] - 0.05, 3))
+    return {"a": r["a"], "b": b} if b - r["a"] >= COLD_MIN else None
 
 
 def auto_cues(clip, words, signals=None):

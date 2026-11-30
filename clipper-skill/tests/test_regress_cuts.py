@@ -1584,3 +1584,11 @@ def test_waive_edges_clears_only_what_the_judge_vouched_for():
     assert c2["issues"] == ["ends_mid_sentence"]
     c3 = {"issues": ["ends_mid_sentence"], "kind": "event", "judge": {"end_ok": True}}
     assert judge.waive_edges(c3)["issues"] == ["ends_mid_sentence"]
+
+
+def test_cold_open_range_never_ends_after_the_clip():
+    from clipper import design as D
+    words = [{"w": f"w{i}!" if i % 6 == 5 else f"w{i}", "s": i * .4, "e": i * .4 + .3, "p": .9} for i in range(70)]
+    clip = {"final_start": 0.0, "final_end": 20.0, "peak": 15.0}
+    r = D.cold_open_range(clip, words)
+    assert r is None or r["b"] <= clip["final_end"]
