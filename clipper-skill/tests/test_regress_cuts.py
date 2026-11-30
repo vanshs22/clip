@@ -1564,3 +1564,23 @@ def test_window_cam_layout_graph_and_caption_band():
     assert "boxblur" in g and "force_original_aspect_ratio=decrease" in g and "(main_w-overlay_w)/2" in g and g.count("overlay=") == 3
     assert L.recommend("irl", 16 / 9)[0]["layout"] == "window_cam"
     assert "window_cam" in open(__import__("clipper.render", fromlist=["x"]).__file__).read()
+
+
+def test_judge_end_ok_true_clears_the_punctuation_only_mid_sentence_flag():
+    """Real finding: 'I'll keep my foot on the gas' (no full stop in the Whisper text) stayed 'ends_mid_sentence' although the judge read the edge and said it is complete."""
+    import inspect
+    from clipper import judge
+    src = inspect.getsource(judge)
+    assert 'j.get("end_ok")' in src and "judge_waived" in src and "B.quality(c[\"issues\"])" in src
+
+
+def test_waive_edges_clears_only_what_the_judge_vouched_for():
+    from clipper import judge
+    c = {"issues": ["ends_mid_sentence", "dead_air"], "judge": {"end_ok": True}}
+    judge.waive_edges(c)
+    assert c["issues"] == ["dead_air"] and c["judge_waived"] == ["ends_mid_sentence"]
+    c2 = {"issues": ["ends_mid_sentence"], "judge": {"end_ok": False}}
+    judge.waive_edges(c2)
+    assert c2["issues"] == ["ends_mid_sentence"]
+    c3 = {"issues": ["ends_mid_sentence"], "kind": "event", "judge": {"end_ok": True}}
+    assert judge.waive_edges(c3)["issues"] == ["ends_mid_sentence"]

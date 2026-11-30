@@ -182,6 +182,18 @@ def load(path):
     return jload(path, {}) or {}
 
 
+def waive_edges(c):
+    """The judge READ each edge and said it is complete (start_ok / end_ok true): clear the punctuation-only 'mid sentence' flags. Unpunctuated stream speech trips that rule
+    ('...foot on the gas' has no full stop). Records c['judge_waived'] as an audit trail; event clips (no transcript) are never waived. Call again after any re-validation."""
+    j = c.get("judge") or {}
+    waived = [i for i, ok in (("ends_mid_sentence", j.get("end_ok")), ("starts_mid_sentence", j.get("start_ok"))) if ok is True and i in (c.get("issues") or [])]
+    if waived and c.get("kind") != "event":
+        c["issues"] = [i for i in c["issues"] if i not in waived]
+        c["boundary_quality"] = B.quality(c["issues"])
+        c["judge_waived"] = waived
+    return c
+
+
 def merge(path, items):
     cur = load(path)
     for it in items:
@@ -218,6 +230,7 @@ def select(words, cands, n, judgments, reaction=None):
                         c["issues"] = B.validate(words, c, sents=sents)
                         c["boundary_quality"] = B.quality(c["issues"])
                         c["judge_fixed_edges"] = True
+            waive_edges(c)
             c["final_score"] = round((1 - JUDGE_W) * c["score"] + JUDGE_W * total(j), 4)
             if j.get("standalone", True) is False:
                 c["final_score"] *= 0.8

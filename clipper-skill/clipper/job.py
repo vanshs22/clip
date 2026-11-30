@@ -536,6 +536,7 @@ def edit_clip(j, cid, ops, log=True):
     if ids:
         c["final_words"] = [ids[0], ids[-1]]
         c["issues"] = B.validate(words, c)
+        judge.waive_edges(c)
     if c.get("bounds_locked") and not c.get("edge_flags") and c.get("kind") != "event" and ids:  # same audio check as selection: a cut never lands inside a word
         try:
             edges.snap_clip(jload(j.p("source.json"))["path"], c, words)
