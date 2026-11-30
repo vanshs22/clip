@@ -1768,3 +1768,11 @@ def test_story_edits_start_at_the_setup_and_end_on_a_pause_not_mid_phrase():
     r = D.story_edits(clip, ws)
     assert r["ops"]["start_shift"] == 14.7                                   # 95.0 - 0.3 - 80
     assert abs((110.0 + r["ops"]["end_shift"]) - 103.6) < 0.2                 # the end of "know you know", not mid-phrase and not at 102.6
+
+
+def test_button_end_never_cuts_inside_continuous_speech():
+    from clipper import design as D
+    ws = [{"w": f"w{i}", "s": 100.0 + i * 0.3, "e": 100.3 + i * 0.3} for i in range(30)]   # no pauses at all
+    assert D._button_end(ws, 100.0, 109.0) == 109.0
+    ws2 = ws[:9] + [{"w": "stop", "s": 102.7, "e": 103.0}, {"w": "go", "s": 104.0, "e": 104.3}]
+    assert 103.0 <= D._button_end(ws2, 100.0, 109.0) <= 103.3

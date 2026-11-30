@@ -181,16 +181,21 @@ BUTTON_S = 2.6   # seconds the clip keeps running after the payoff lands: the re
 
 
 def _button_end(words, pt, e):
-    """Where the clip should end: about BUTTON_S after the payoff, but on the end of a phrase (a pause of 0.45 s or terminal punctuation), never mid-phrase. Falls back to pt + BUTTON_S."""
-    t_min = pt + BUTTON_S - 0.8
-    cand = [w for w in words if t_min <= w["e"] <= min(e, pt + BUTTON_S + 2.2)]
+    """Where the clip should end: about BUTTON_S after the payoff, but on the end of a phrase (terminal punctuation or the widest pause near the target), never mid-phrase.
+    No usable pause in the window = continuous speech: keep the current end (never cut inside a phrase to hit a number)."""
+    lo, hi = pt + BUTTON_S - 0.8, min(e, pt + BUTTON_S + 2.2)
+    if not any(lo - 0.2 <= w["s"] <= e for w in words):   # a silent tail: nothing to cut into
+        return round(min(e, pt + BUTTON_S), 3)
+    best = None
     for k, w in enumerate(words):
-        if w not in cand:
+        if not (lo <= w["e"] <= hi):
             continue
         nxt = words[k + 1] if k + 1 < len(words) else None
-        if re.search(r"[.!?]$", w["w"].strip()) or nxt is None or nxt["s"] - w["e"] >= 0.45:
-            return round(min(e, w["e"] + 0.15), 3)
-    return round(min(e, pt + BUTTON_S), 3)
+        gap = (nxt["s"] - w["e"]) if nxt else 0.6
+        punct = bool(re.search(r"[.!?]$", w["w"].strip()))
+        if (punct or gap >= 0.12) and (best is None or (punct, gap) > best[0]):
+            best = ((punct, gap), w)
+    return round(min(e, best[1]["e"] + 0.15), 3) if best else e
 
 
 def story_edits(clip, words):
