@@ -1137,7 +1137,7 @@ def main(argv=None):
     s = sp.add_parser("sync", help="caption timing vs the real audio for one clip (lag, words starting in silence); --apply fixes a constant lag")
     s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--apply", action="store_true"), s.set_defaults(f=cmd_sync)
     s = sp.add_parser("verify", help="check a finished clip against its own audio: caption timing (re-transcribe) and picture/sound lag")
-    s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--model", default="small"), s.add_argument("--apply", action="store_true"), s.set_defaults(f=cmd_verify)
+    s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--model", default="large-v3", help="the reference must be STRONGER than the model that timed the captions (default large-v3; `small` against small cannot see its own bias)"), s.add_argument("--apply", action="store_true"), s.set_defaults(f=cmd_verify)
     s = sp.add_parser("blind", help="stranger test: a fresh reader retells the clip from frames + captions only; --submit stores the verdict")
     s.add_argument("job"), s.add_argument("clip", type=int), s.add_argument("--submit", metavar="FILE"), s.set_defaults(f=cmd_blind)
     s = sp.add_parser("more", help="the next-best moments of the same video, appended as new clips")

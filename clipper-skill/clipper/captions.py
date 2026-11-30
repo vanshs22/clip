@@ -251,6 +251,21 @@ def validate_edits(edits, lo, hi):
     return ok, errs
 
 
+MAX_WORD_S = (0.28, 0.055, 1.0)   # a spoken word is shown for at most base + per-letter seconds (cap): Whisper stretches words across pauses
+
+
+def tight_ends(words):
+    """Word end times a person can actually speak. Whisper (and YouTube captions) extend each word to the next word's start, so a word said in 0.2 s stayed on screen through a
+    2 s pause (real run: "I'll" held 2.3 s) and the 'pause' that makes the grouper break a line never existed. End = min(given end, start + base + per-letter), at least 0.08 s."""
+    base, per, cap = MAX_WORD_S
+    out = []
+    for w in words:
+        n = len(re.sub(r"\W", "", str(w.get("w", ""))))
+        e = min(float(w["e"]), float(w["s"]) + min(cap, base + per * n))
+        out.append({**w, "e": round(max(e, float(w["s"]) + 0.08), 3)})
+    return out
+
+
 def prepare(words, p, cap):
     """Clip words -> words with display text (`_t`, edits applied, case applied) and emphasis flag (`_em`). `words` carry their transcript index in w["i"] when known."""
     o = resolve(cap, p)
@@ -377,7 +392,7 @@ def build(words, start, preset="bold_pop", scale=1.0, y_offset=0, style_file=Non
         extra = (f"\\3c{p['hi_outline']}&\\bord{p['hi_bord']}" if active and p["hi_outline"] else "") + (f"\\fscx{p['emph_scale']}\\fscy{p['emph_scale']}" if w["_em"] else "")
         return f"{{\\c{col}&{extra}}}{t}{reset}"
 
-    cw = prepare(words, p, cap)
+    cw = prepare(tight_ends(words), p, cap)
     for ch in chunks(cw, p, scale, safe):
         t0, t1 = ch[0]["s"] - start, ch[-1]["e"] - start
         fx = _fx(p, t1 - t0)

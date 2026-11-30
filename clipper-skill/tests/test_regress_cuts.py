@@ -1701,3 +1701,20 @@ def test_verify_cache_is_keyed_on_the_file_not_only_the_second_range(tmp_path, m
     V.verify_caption_timing(tmp_path / "a.mp4", [{"w": "x", "s": 0, "e": 1}], cache=str(tmp_path / "c"))
     V.verify_caption_timing(tmp_path / "b.mp4", [{"w": "x", "s": 0, "e": 1}], cache=str(tmp_path / "c"))
     assert len(set(seen)) == 2
+
+
+def test_caption_word_ends_are_clamped_so_a_pause_is_not_captioned():
+    """Real finding: Whisper stretched "I'll" over a 2.3 s pause, so it stayed on screen the whole time and the line never broke."""
+    from clipper import captions as C
+    ws = [{"w": "that's", "s": 8.0, "e": 8.4}, {"w": "I'll", "s": 10.49, "e": 12.81}, {"w": "keep", "s": 12.94, "e": 13.04}]
+    t = C.tight_ends(ws)
+    assert t[1]["e"] - t[1]["s"] <= 0.5 and t[0]["e"] == 8.4 and t[2]["e"] == 13.04
+    p = {**C.BASE, **C.PRESETS["kinetic"]}
+    ch = C.chunks(C.prepare(t, p, {}), p)
+    assert len(ch) == 3                     # both silences (2.1 s and 1.9 s) now break the line instead of holding the word through them
+
+
+def test_verify_defaults_to_a_stronger_model_than_the_one_that_timed_the_captions():
+    import subprocess, sys
+    out = subprocess.run([sys.executable, "-m", "clipper", "verify", "--help"], capture_output=True, text=True, cwd=str(__import__("pathlib").Path(__file__).resolve().parent.parent)).stdout
+    assert "large-v3" in out
