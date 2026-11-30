@@ -177,7 +177,8 @@ def cause_edits(clip, words):
     return {"ops": ops, "cue": cue, "why": why}
 
 
-BUTTON_S = 2.6   # seconds the clip keeps running after the payoff lands: the reaction/button, then out. Longer = the viewer feels the story is over and leaves.
+STORY_MIN_S = 15.0   # references: winners 8-31 s (median 16), claude-shorts 15-55, hubpost/gta 15-60: a 6 s claim-only clip is not a story
+BUTTON_S = 3.0   # seconds the clip keeps running after the payoff lands: the reaction/button, then out. Longer = the viewer feels the story is over and leaves.
 
 
 def _button_end(words, pt, e):
@@ -211,13 +212,18 @@ def story_edits(clip, words):
         return {"ops": {}, "cue": None, "why": [f"story payoff at {pt:.1f}s is outside the clip: ignored"]}
     ops, why = {}, []
     su = st.get("setup_t")
-    if su is not None and su - s > 1.0 and su < pt - 0.5:  # cut everything before the shortest setup that makes the payoff land
-        ops["start_shift"] = round(float(su) - 0.3 - s, 2)
-        why.append(f"story starts at its setup: {ops['start_shift']:.1f}s of build-up cut")
+    end_t = _button_end(words, pt, e)
+    new_s = s
+    if su is not None and su - s > 1.0 and su < pt - 0.5:  # drop build-up before the setup, but never below STORY_MIN_S (keep the streamer's build and reaction beats)
+        new_s = max(s, min(float(su) - 0.3, end_t - STORY_MIN_S))
+    if new_s - s > 1.0:
+        ops["start_shift"] = round(new_s - s, 2)
+        why.append(f"story starts at its setup: {ops['start_shift']:.1f}s of build-up cut (clip kept >= {STORY_MIN_S:.0f}s)")
+    if end_t - new_s < STORY_MIN_S - 0.5:
+        why.append(f"story clip is only {end_t - new_s:.1f}s: references run 15-35 s; widen the candidate (judge: earlier setup / later reaction) or drop it")
     if st.get("hook"):
         ops["hook"] = st["hook"]
         why.append(f"headline is the hook: '{st['hook']}'")
-    end_t = _button_end(words, pt, e)
     if e - end_t > 0.6:
         ops["end_shift"] = round(end_t - e, 2)
         why.append(f"ends {end_t - pt:.1f}s after the payoff, on a pause ({e - end_t:.1f}s of tail cut)")

@@ -126,8 +126,8 @@ def cut(x, R_):
         elif tail < 0.15:
             R_.add(c, "minor", "tight_tail", "No breath after the last word", f"{tail:.2f}s tail", ">= 0.25s", "extend slightly",
                    "Let the line breathe.", t=round(d, 1), edit={"end_shift": 0.25})
-        if d < 8:
-            R_.add(c, "minor", "too_short", f"{d:.0f}s is too short to land a beat", f"duration {d:.1f}s", ">= 8s", "extend or drop", "A beat needs room.", target="selection")
+        if d < 12:
+            R_.add(c, "major", "too_short", f"{d:.0f}s is too short to land a beat", f"duration {d:.1f}s", ">= 12s (reference winners 8-31s, median 16s; guides 15-60s)", "extend the setup/reaction or drop", "A beat needs room: setup, build, payoff, reaction.", target="selection")
         elif d > 75:
             R_.add(c, "major", "too_long", f"{d:.0f}s is long for a Short", f"duration {d:.1f}s", "<= 60s unless every second earns it", "split or drop",
                    "If you cannot name what each ten seconds adds, cut them.", target="selection")

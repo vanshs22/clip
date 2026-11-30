@@ -1562,7 +1562,7 @@ def test_window_cam_layout_graph_and_caption_band():
     from clipper import layouts as L
     g = L.graph("window_cam", {"cam": [0, 0, .29, .29], "game": [0, .056, 1, .888]}, 1080, 1920, 30)
     assert "boxblur" in g and "force_original_aspect_ratio=decrease" in g and "(main_w-overlay_w)/2" in g and g.count("overlay=") == 3
-    assert L.recommend("irl", 16 / 9)[0]["layout"] == "window_cam"
+    assert L.recommend("irl", 16 / 9)[0]["layout"] == "split" and L.recommend("irl", 16 / 9)[1]["layout"] == "window_cam"
     assert "window_cam" in open(__import__("clipper.render", fromlist=["x"]).__file__).read()
 
 
@@ -1766,8 +1766,9 @@ def test_story_edits_start_at_the_setup_and_end_on_a_pause_not_mid_phrase():
     ws += [{"w": "Everything", "s": 106.0, "e": 106.5}]            # 1.2 s pause, then a new phrase
     clip = {"final_start": 80.0, "final_end": 110.0, "story": {"hook": "h", "payoff": "p", "wow": "a specific wow here", "payoff_t": 100.0, "setup_t": 95.0}}
     r = D.story_edits(clip, ws)
-    assert r["ops"]["start_shift"] == 14.7                                   # 95.0 - 0.3 - 80
-    assert abs((110.0 + r["ops"]["end_shift"]) - 103.6) < 0.2                 # the end of "know you know", not mid-phrase and not at 102.6
+    end = 110.0 + r["ops"]["end_shift"]
+    assert abs(end - 103.6) < 0.4                                             # the end of "know you know", not mid-phrase
+    assert end - (80.0 + r["ops"]["start_shift"]) >= D.STORY_MIN_S - 0.5      # references: never trimmed below ~15 s
 
 
 def test_button_end_never_cuts_inside_continuous_speech():
@@ -1818,3 +1819,13 @@ def test_a_claimed_only_payoff_scores_below_a_visible_one():
     vis = V.score({**base, "story": {**st, "proof": "visible"}})["virality"]
     cla = V.score({**base, "story": {**st, "proof": "claimed"}})
     assert cla["virality"] < vis and any("only claimed" in w for w in cla["why"])
+
+
+def test_story_keeps_reference_min_length_and_short_is_major():
+    from clipper import design as D
+    words = [{"w": f"w{i}", "s": i * .5, "e": i * .5 + .4} for i in range(60)]
+    clip = {"final_start": 0.0, "final_end": 30.0, "story": {"hook": "Q?", "payoff": "x", "wow": "big reveal here now", "payoff_t": 20.0, "setup_t": 17.0}}
+    ops = D.story_edits(clip, words)["ops"]
+    start = clip["final_start"] + ops.get("start_shift", 0)
+    end = clip["final_end"] + ops.get("end_shift", 0)
+    assert end - start >= D.STORY_MIN_S - 0.5

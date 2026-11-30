@@ -49,8 +49,8 @@ def recommend(profile, aspect, speakers=None):
     if aspect <= 9 / 16 + 0.01:
         return [{"layout": "fill", "why": "the source is already vertical", "needs": []}]
     if profile in ("gaming", "sports", "irl"):
-        return [{"layout": "window_cam", "why": "whole game picture stays visible as a window over a blurred backdrop, round webcam above, captions below it (no crop, nothing off-frame)", "needs": ["cam"]},
-                {"layout": "split", "why": "gameplay with a streamer webcam: webcam strip on top, game below", "needs": ["cam"]},
+        return [{"layout": "split", "why": "streamer face big on top (about 40%), game below, captions on the seam: the layout of 10 of 13 winning GTA Shorts; the reaction is the content", "needs": ["cam"]},
+                {"layout": "window_cam", "why": "whole game picture stays visible as a window over a blurred backdrop, small round webcam above, captions below it (nothing cropped, but the face is small)", "needs": ["cam"]},
                 {"layout": "circle_facecam", "why": "keep the whole game visible with a small round webcam", "needs": ["cam"]},
                 {"layout": "fit", "why": "no webcam: whole frame over a blurred backdrop", "needs": []}]
     if speakers and speakers >= 2:
