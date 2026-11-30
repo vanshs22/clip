@@ -1687,3 +1687,17 @@ def test_window_zoom_runs_on_the_source_crop_before_the_single_downscale():
     g = L.graph("window_cam", {"cam": [0, 0, .3, .3], "game": [0, .056, 1, .888]}, 1080, 1920, 30, zoom_ze=R.zoom_expr(1, zs), fit_wh=(1080, 540), focus=(.7, .5), fit_src=(1920, 959))
     seg = [x for x in g.split(";") if "eval=frame" in x][0]
     assert seg.index("eval=frame") < seg.index("force_original_aspect_ratio=decrease")   # zoom first at source size, then the one fit scale
+
+
+def test_verify_cache_is_keyed_on_the_file_not_only_the_second_range(tmp_path, monkeypatch):
+    """Real finding: range_0_13.json from an older cut served stale words for a new render of similar length."""
+    import subprocess
+    from clipper import transcribe as T, verify as V
+    from clipper.util import ffmpeg
+    seen = []
+    monkeypatch.setattr(T, "transcribe_ranges", lambda src, ranges, cache, *a, **k: seen.append(str(cache)) or [])
+    for name, d in (("a.mp4", 3), ("b.mp4", 3)):
+        subprocess.run([ffmpeg(), "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=black:s=64x64:d={d}:r=5", "-f", "lavfi", "-i", "sine=d=3", "-shortest", str(tmp_path / name)], check=True)
+    V.verify_caption_timing(tmp_path / "a.mp4", [{"w": "x", "s": 0, "e": 1}], cache=str(tmp_path / "c"))
+    V.verify_caption_timing(tmp_path / "b.mp4", [{"w": "x", "s": 0, "e": 1}], cache=str(tmp_path / "c"))
+    assert len(set(seen)) == 2

@@ -58,6 +58,10 @@ def verify_caption_timing(clip_path, caption_words, model="small", language=None
     from . import retime, transcribe as T
     from .util import probe
     dur = probe(str(clip_path))["duration"]
+    import hashlib
+    from pathlib import Path as _P
+    st_ = _P(clip_path).stat()  # transcribe_ranges caches by whole-second range only: key the cache dir on THIS file, or an older cut of similar length serves its words (real run: bogus -1.02 s)
+    cache = _P(cache) / hashlib.sha1(f"{_P(clip_path).name}|{st_.st_size}|{int(st_.st_mtime)}".encode()).hexdigest()[:12]
     heard = T.transcribe_ranges(str(clip_path), [(0.0, dur)], cache, model, language=language)
     _, st = retime.align_words(caption_words, heard)
     r = caption_report(st.get("offsets", []), len(caption_words))
