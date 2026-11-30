@@ -21,7 +21,7 @@ ENC_ARGS = {
 }
 
 
-RENDER_REV = 10  # bump when caption/filter output changes: the cache key is built from inputs only, so a code fix alone left stale renders in place
+RENDER_REV = 11  # bump when caption/filter output changes: the cache key is built from inputs only, so a code fix alone left stale renders in place
 
 def _test_encode(enc):
     """A real 0.2 s test encode: an encoder that is merely listed (no GPU, wrong driver) fails here, not mid-render."""
