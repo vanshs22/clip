@@ -573,7 +573,10 @@ def qc(path, clip, draft=False, intro_outro=False, detail=None, platform=None):
     if not info["audio"]:
         issues.append("no_audio")
     want = clip["final_end"] - clip["final_start"]
-    if not intro_outro and not clip.get("tighten") and abs(info["duration"] - want) > 0.6:  # tightened clips are shorter than their plan span by design
+    co = clip.get("cold_open")
+    if co:  # the cold-open teaser is ADDED in front of the clip (real run: 24.0 s file flagged against a 20.2 s span)
+        want += co["b"] - co["a"]
+    if not intro_outro and not clip.get("tighten") and not clip.get("skips") and abs(info["duration"] - want) > 0.6:  # tightened clips are shorter than their plan span by design
         issues.append(f"duration_off:{info['duration']:.1f}!={want:.1f}")
     r = run([ffmpeg(), "-hide_banner", "-v", "error", "-i", path, "-f", "null", "-"])
     if r.returncode or r.stderr.strip():

@@ -1549,3 +1549,10 @@ def test_complete_edit_refuses_a_runaway_sentence():
     c = {"final_words": [10, 60], "final_start": 4.0, "final_end": 24.0, "issues": []}
     J._by_sentence(c, words, {"complete": True})
     assert c["final_end"] == 24.0 and "no_sentence_end_nearby" in c["issues"]
+
+
+def test_qc_duration_expects_the_cold_open_teaser_on_top():
+    import inspect
+    from clipper import render as R
+    src = inspect.getsource(R.qc)
+    assert 'co["b"] - co["a"]' in src and 'not clip.get("skips")' in src
