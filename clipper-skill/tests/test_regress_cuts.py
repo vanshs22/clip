@@ -1541,3 +1541,11 @@ def test_auto_style_does_not_give_thin_cleanpro_to_loud_stream_stories():
     from clipper import captions as C
     assert C.auto_style("irl", {"judge": {"hook_type": "story", "emotion": 5}}) == "kinetic"
     assert C.auto_style("podcast", {"judge": {"hook_type": "story"}}) == "cleanpro"
+
+
+def test_complete_edit_refuses_a_runaway_sentence():
+    from clipper import job as J
+    words = [{"w": f"w{i}", "s": i * .4, "e": i * .4 + .3, "p": .9} for i in range(300)]  # 120 s with no sentence end at all
+    c = {"final_words": [10, 60], "final_start": 4.0, "final_end": 24.0, "issues": []}
+    J._by_sentence(c, words, {"complete": True})
+    assert c["final_end"] == 24.0 and "no_sentence_end_nearby" in c["issues"]
